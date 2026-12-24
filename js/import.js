@@ -14,12 +14,12 @@ function grayOf(ctx, w, h) {
 const isPic = (f) => /^image\//.test(f.type) || /\.(png|jpe?g|webp|heic|heif|gif|bmp|avif)$/i.test(f.name), isPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 export const isPage = (f) => isPic(f) || isPdf(f), isPhoto = isPic;
 export const inOrder = (files) => [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-// A long scrolling screenshot holds several pages: cut it where a row is empty.
+// A long scrolling screenshot holds several pages: cut it where a row is empty. (One phone screen, up to 2.5 times as tall as wide, is one page.)
 function* slices({ gray, w, h }) {
   if (h < w * 1.9) { yield { gray, w, h }; return; }
   const ink = new Float32Array(h); for (let y = 0; y < h; y++) { let lo = 255, n = 0; for (let x = 0; x < w; x += 2) lo = Math.max(lo === 255 ? 0 : lo, gray[y * w + x]); for (let x = 0; x < w; x += 2) if (gray[y * w + x] < lo - 60) n++; ink[y] = n / (w / 2); }
   const calm = Math.max(4, Math.round(w / 90)), busy = (y) => { let s = 0; for (let i = -calm; i <= calm; i++) s += ink[y + i] || 0; return s; };
-  let top = 0; while (h - top > w * 1.9) { let cut = 0, best = Infinity; for (let y = Math.round(top + w * 0.9); y < Math.min(h - w * 0.35, top + w * 1.6); y++) { const v = busy(y) + Math.abs(y - top - w * 1.35) / w * 0.01; if (v < best) { best = v; cut = y; } } if (!cut) break; yield { gray: gray.slice(top * w, cut * w), w, h: cut - top }; top = cut; }
+  let top = 0; while (h - top > w * (top ? 1.9 : 2.6)) { let cut = 0, best = Infinity; for (let y = Math.round(top + w * 0.9); y < Math.min(h - w * 0.35, top + w * 1.6); y++) { const v = busy(y) + Math.abs(y - top - w * 1.35) / w * 0.01; if (v < best) { best = v; cut = y; } } if (!cut) break; yield { gray: gray.slice(top * w, cut * w), w, h: cut - top }; top = cut; }
   yield { gray: gray.slice(top * w), w, h: h - top };
 }
 async function photo(file, turn = 0) {

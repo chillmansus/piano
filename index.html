@@ -83,7 +83,7 @@
   <div class="wrap">
     <div class="mast">
       <div><p id="greet"></p><h1>Piano</h1></div>
-      <div class="tools"><button class="icon themes" aria-label="Themes"><svg><use href="#i-theme"/></svg></button><button class="icon settings" aria-label="Settings"><svg><use href="#i-gear"/></svg></button></div>
+      <div class="tools"><button class="icon wide themes" aria-label="Themes: backgrounds, notes and colors"><svg><use href="#i-theme"/></svg><span>Themes</span></button><button class="icon settings" aria-label="Settings"><svg><use href="#i-gear"/></svg></button></div>
     </div>
     <div class="starts">
       <button id="import" class="primary big"><svg><use href="#i-plus"/></svg><span><b>Add sheet music</b><small>Photos, PDF, MusicXML or MIDI</small></span></button>
@@ -103,10 +103,20 @@
 
 <dialog id="themes" aria-labelledby="themesTitle">
   <div class="head"><h2 id="themesTitle">Themes</h2><button class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
-  <div class="seg" id="kind" role="group" aria-label="What to change"><button data-v="bg">Background</button><button data-v="skin">Notes</button></div>
-  <label class="check auto"><input type="checkbox" role="switch" id="auto"><span><b>Match the date</b><small id="autoNote"></small></span></label>
-  <div id="groups" role="group" aria-label="Categories"></div>
-  <div id="grid"></div>
+  <div class="seg" id="kind" role="group" aria-label="What to change"><button data-v="bg">Background</button><button data-v="skin">Notes</button><button data-v="color">Colors</button></div>
+  <label class="check auto pics"><input type="checkbox" role="switch" id="auto"><span><b>Match the date</b><small id="autoNote"></small></span></label>
+  <p id="ownNote" class="hint" hidden>Your own colors are on. <button id="plain2">Use the original colors</button></p>
+  <div id="groups" class="pics" role="group" aria-label="Categories"></div>
+  <div id="grid" class="pics"></div>
+  <div id="paint" hidden>
+    <h3 id="cR">Right hand</h3><div class="swatches" data-k="R" role="group" aria-labelledby="cR"></div>
+    <h3 id="cL">Left hand</h3><div class="swatches" data-k="L" role="group" aria-labelledby="cL"></div>
+    <h3 id="cU">Buttons</h3><div class="swatches" data-k="ui" role="group" aria-labelledby="cU"></div>
+    <h3>Background</h3>
+    <label class="row">Color shift <input id="hue" type="range" min="-180" max="180" step="5"></label>
+    <label class="row">Color strength <input id="sat" type="range" min="0" max="200" step="5"></label>
+    <button id="plain">Back to the original colors</button>
+  </div>
   <div class="foot">
     <label class="row bgonly">Brightness <input id="dim" type="range" min="20" max="100" step="5"></label>
     <label class="check bgonly"><input type="checkbox" role="switch" id="moving"> Moving background</label>
@@ -141,6 +151,7 @@
 <dialog id="settings" aria-labelledby="settingsTitle">
   <div class="head"><h2 id="settingsTitle">Settings</h2><button class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
   <div class="body">
+    <button class="themes link"><svg><use href="#i-theme"/></svg><span><b>Themes</b><small>100 backgrounds, 100 note styles and colors</small></span></button>
     <label class="row">Listen through <select id="input"><option value="mic">Microphone</option><option value="midi">Digital piano by cable (MIDI)</option><option value="none">Nothing, I tap the screen</option></select></label>
     <label class="row mic">Microphone <select id="device"></select></label>
     <label class="row mic">Sensitivity <input id="sens" type="range" min="0" max="100"></label>

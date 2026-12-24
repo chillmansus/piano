@@ -18,7 +18,7 @@ gl_FragColor=vec4(clamp(c.rgb,0.,1.)*m+gc,m+(1.-m)*g*.35)*al;}`;
 const FULL_VS = 'attribute vec2 at;varying vec2 v;void main(){v=at*.5+.5;gl_Position=vec4(at,0.,1.);}';
 const sceneFS = (body) => `${COMMON}varying vec2 v;vec3 scene(vec2 u,vec2 p){${body}}
 void main(){vec2 u=v;vec3 c=scene(u,vec2((u.x-.5)*A,u.y-.5));c=max(c,0.);c=c/(1.+max(vec3(0.),c-.85)*.7);c+=(h2(gl_FragCoord.xy)-.5)/200.;gl_FragColor=vec4(c*Dim,1.);}`;
-const COPY_FS = 'precision mediump float;uniform sampler2D X;varying vec2 v;void main(){gl_FragColor=texture2D(X,v);}';
+const COPY_FS = 'precision mediump float;uniform sampler2D X;uniform mat3 M;varying vec2 v;void main(){gl_FragColor=vec4(clamp(M*texture2D(X,v).rgb,0.,1.),1.);}';
 
 export function createGfx(canvas) {
   const opts = { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'default' };
@@ -79,7 +79,7 @@ export function createGfx(canvas) {
     ok: true, errors, get scale() { return scale; }, set scale(v) { scale = v; },
     resize(w, h, ratio, groundY) { W = w; H = h; dpr = ratio; ground = groundY; canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); lastKey = ''; },
     // `moving` false keeps the last picture of the background, which saves battery.
-    render({ bg, skin, notes, t, hit = 0, dim = 1, moving = true }) {
+    render({ bg, skin, notes, t, hit = 0, dim = 1, moving = true, mix = [1, 0, 0, 0, 1, 0, 0, 0, 1] }) {
       if (gl.isContextLost()) return;
       const w = Math.max(2, Math.round(W * scale)), h = Math.max(2, Math.round(ground * scale)), key = `${bg.id}|${w}|${h}|${dim}`;
       if (!fbo || fbo.w !== w || fbo.h !== h) { drop(fbo); fbo = target(w, h); lastKey = ''; }
@@ -90,7 +90,7 @@ export function createGfx(canvas) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.disable(gl.BLEND);
       gl.viewport(0, 0, canvas.width, canvas.height); flat('07090c', 1);
       const c = program('copy', FULL_VS, COPY_FS); gl.useProgram(c.id); gl.viewport(0, canvas.height - Math.round(ground * dpr), canvas.width, Math.round(ground * dpr));
-      gl.bindTexture(gl.TEXTURE_2D, fbo.tex); full(c);
+      gl.bindTexture(gl.TEXTURE_2D, fbo.tex); gl.uniformMatrix3fv(c.u('M'), false, mix); full(c);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.enable(gl.SCISSOR_TEST); gl.scissor(0, canvas.height - Math.round(ground * dpr), canvas.width, Math.round(ground * dpr));
       drawNotes(notes, skin, t, W, H); gl.disable(gl.SCISSOR_TEST);

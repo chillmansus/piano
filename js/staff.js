@@ -94,9 +94,9 @@ const outline = (k) => (paths[k] ??= new Path2D(OUTLINES[k]));
 const INK = { light: { paper: 'rgba(250,246,236,.94)', solid: '#faf6ec', ink: '#1b1a1e', line: '#8d8779', R: '#c2410c', L: '#1d5fbf', good: '#0f8a4a', bad: '#b3261e' }, dark: { paper: 'rgba(9,12,18,.72)', solid: '#0b0f16', ink: '#f2f0ea', line: '#7c8494', R: '#ffb54a', L: '#6fb8ff', good: '#62e39a', bad: '#ff8a7c' } };
 
 // state(note) says 'next', 'hit', 'past', 'off' (other hand) or ''.
-export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR, bleed = 0, rows = 2, band = null }) { // rows: lines of labels, names and fingers
+export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR, bleed = 0, rows = 2, band = null, own = null }) { // rows: lines of labels, names and fingers
   const extra = rows ? 1.2 + 1.55 * (rows - 1) : -0.6, up = e.above + extra, dn = e.below + extra - 0.8, tall = 14 + up + dn;
-  const c = INK[paper] || INK.light, sp = Math.max(3.6, Math.min(13, H / (tall + 1), W / 32)), y0 = Math.round((H - tall * sp) / 2 + up * sp), tops = [y0, y0 + 10 * sp];
+  const c = { ...(INK[paper] || INK.light), ...own }, sp = Math.max(3.6, Math.min(13, H / (tall + 1), W / 32)), y0 = Math.round((H - tall * sp) / 2 + up * sp), tops = [y0, y0 + 10 * sp];
   const pps = Math.max(80, Math.min(sp * 26, (2.5 * sp) / e.tight)), keyW = Math.abs(e.key) * sp, leftW = Math.round(sp * 4.6 + keyW), px = Math.round(Math.max(leftW + sp * 4, W * 0.26));
   const X = (t) => px + (t - songT) * pps, Y = (s, step) => tops[s] + ((TOP[s] - step) * sp) / 2;
   const glyph = (k, x, y, color, scale = 1) => { const f = (sp / 250) * scale; g.save(); g.translate(x, y); g.scale(f, -f); g.fillStyle = color; g.fill(outline(k)); g.restore(); };

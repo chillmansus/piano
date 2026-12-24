@@ -4,6 +4,7 @@ import { openFiles, openPages, isPage, isPhoto, inOrder } from './import.js';
 import { findChords, symbol, said as chordWords, write, hold } from './chords.js';
 import { BACKGROUNDS } from './scenes.js';
 import { SKINS } from './skins.js';
+import { SWATCHES, PLAIN, recolor, readable, mixer, mixed } from './colors.js';
 import { createGfx } from './gfx.js';
 import { createParticles } from './particles.js';
 import { engrave, drawStaff } from './staff.js';
@@ -20,11 +21,11 @@ const GOOD = '#7fe3a2', NEARLY = '#ffd27a', BAD = '#ff7a6b', WHITE = '#f6f4ee', 
 
 // ---------- Settings, kept between visits ----------
 const cfg = { v: 2, input: 'mic', device: '', sens: 50, a4: 440, names: 'en', lenient: true, full: false, speed: 80, hand: 'LR', mode: 'practice', view: 'fall', paper: 'light',
-  only: true, hints: true, tuned: 0, auto: true, bg: 'silent-night', skin: 'glass', dim: 85, moving: !matchMedia('(prefers-reduced-motion:reduce)').matches, burst: true, best: {}, fingers: true, click: true, chord: false, lag: { mic: 90, midi: 10, none: 0 }, shelf: 'path' };
+  only: true, hints: true, tuned: 0, auto: true, bg: 'silent-night', skin: 'glass', dim: 85, moving: !matchMedia('(prefers-reduced-motion:reduce)').matches, burst: true, best: {}, fingers: true, click: true, chord: false, lag: { mic: 90, midi: 10, none: 0 }, shelf: 'path', paint: { ...PLAIN } };
 try {
   const old = JSON.parse(localStorage.getItem('piano') || '{}');
   if (!old.v) { delete old.names; delete old.song; if (old.mode === 'free') delete old.mode; } // saved by the first version
-  Object.assign(cfg, old, { v: 2 });
+  Object.assign(cfg, old, { v: 2, paint: { ...PLAIN, ...old.paint } });
 } catch { /* a damaged save falls back to the defaults */ }
 const save = () => { try { localStorage.setItem('piano', JSON.stringify(cfg)); } catch { /* private browsing */ } };
 
@@ -34,7 +35,7 @@ const isBlack = (m) => [1, 3, 6, 8, 10].includes(m % 12);
 
 // ---------- Themes ----------
 const gfx = createGfx($('fx')), bits = createParticles();
-let theme, ink, C = { R: '#f5b642', L: '#79bdf0' };
+let theme, ink, mix, own, C = { R: '#f5b642', L: '#79bdf0' };
 const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), light = (c) => (c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11) / 255;
 function lift(hex, min = 0.5) { // dark colours are brightened so they still show on dark glass
   let c = rgb(hex); for (let i = 0; i < 12 && light(c) < min; i++) c = c.map((v) => v + (255 - v) * 0.12);
@@ -43,9 +44,13 @@ function lift(hex, min = 0.5) { // dark colours are brightened so they still sho
 function applyTheme() {
   const today = forDate(), bg = cfg.auto ? today.bg : cfg.bg, skin = cfg.auto ? today.skin : cfg.skin;
   theme = { today, bg: BACKGROUNDS.find((b) => b.id === bg) || BACKGROUNDS[0], skin: SKINS.find((s) => s.id === skin) || SKINS[0] };
-  ink = { R: theme.skin.R.map((c) => `#${c}`), L: theme.skin.L.map((c) => `#${c}`) }; C = { R: lift(ink.R[0]), L: lift(ink.L[0]) };
-  document.documentElement.style.setProperty('--accent', C.R);
-  document.documentElement.style.setProperty('--on-accent', light(rgb(C.R)) > 0.45 ? '#15120c' : '#ffffff');
+  const p = cfg.paint, had = theme.skin, bare = (a) => a.map((c) => c.slice(1)), paper = cfg.paper === 'dark' ? '#0b0f16' : '#faf6ec';
+  ink = { R: recolor(had.R.map((c) => `#${c}`), p.R), L: recolor(had.L.map((c) => `#${c}`), p.L) }; C = { R: lift(ink.R[0]), L: lift(ink.L[0]) };
+  theme.plain = had; theme.skin = { ...had, R: bare(ink.R), L: bare(ink.L) }; mix = mixer(p);
+  own = {}; for (const h of ['R', 'L']) if (p[h]) own[h] = readable(p[h], paper);
+  const main = p.ui ? lift(p.ui, 0.4) : C.R;
+  document.documentElement.style.setProperty('--accent', main);
+  document.documentElement.style.setProperty('--on-accent', light(rgb(main)) > 0.45 ? '#15120c' : '#ffffff');
   const h = new Date().getHours();
   $('greet').textContent = today.holiday ? today.name : h < 5 ? 'Playing late tonight' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
   $('autoNote').textContent = `Today: ${today.name}`;
@@ -493,9 +498,9 @@ function draw(now, dt) {
   if (pv) { pvT += dt; if (pvT > song.len) { pvT = -1; pvAt = 0; } while (pvAt < song.notes.length && song.notes[pvAt].t <= pvT) { const n = song.notes[pvAt++]; flash(n.midi, C[n.hand]); burstNote(n); } }
   if (!home) { if (mode === 'free' && !pv) drawFree(now, out, labels); else if (!staff) drawFalling(pv ? pvT : songT, wait, atLine, out, labels); }
   const ground = home ? H : lineY;
-  if (gfx.ok) gfx.render({ bg: theme.bg, skin: theme.skin, notes: out, t: now / 1000, hit: cfg.moving ? pulse : 0, dim: home ? Math.min(1, cfg.dim / 100 + 0.1) : cfg.dim / 100, moving: cfg.moving });
+  if (gfx.ok) gfx.render({ bg: theme.bg, skin: theme.skin, notes: out, t: now / 1000, hit: cfg.moving ? pulse : 0, dim: home ? Math.min(1, cfg.dim / 100 + 0.1) : cfg.dim / 100, moving: cfg.moving, mix });
   else { // no 3D drawing on this device: plain colours
-    const c = theme.bg.colors, gr = g.createLinearGradient(0, 0, 0, ground); gr.addColorStop(0, `#${c[0]}`); gr.addColorStop(1, `#${c[1]}`); g.globalAlpha = cfg.dim / 100; g.fillStyle = gr; g.fillRect(0, 0, W, ground); g.globalAlpha = 1;
+    const c = theme.bg.colors.map((x) => mixed(`#${x}`, mix)), gr = g.createLinearGradient(0, 0, 0, ground); gr.addColorStop(0, c[0]); gr.addColorStop(1, c[1]); g.globalAlpha = cfg.dim / 100; g.fillStyle = gr; g.fillRect(0, 0, W, ground); g.globalAlpha = 1;
     for (const n of out) { g.globalAlpha = n.alpha; g.fillStyle = n.state === 2 ? WHITE : n.left ? C.L : C.R; rr(n.x, n.y, n.w, n.h, Math.min(7, n.w / 3)); g.fill(); } g.globalAlpha = 1;
   }
   if (home) return;
@@ -504,7 +509,7 @@ function draw(now, dt) {
     score(); g.save(); g.beginPath(); g.rect(0, 0, W, lineY); g.clip(); g.translate(inset.l, staffTop);
     const dock = dockW();
     if (dock) { g.save(); g.beginPath(); g.rect(-inset.l, -staffTop, W - dock, H); g.clip(); }
-    ({ spots, ink: inkBox, pps: pxps, px: linePx } = drawStaff(g, sheet, { W: W - inset.l - dock, band: spot && [spot.t0, spot.t1], H: lineY - staffTop, bleed: inset.l, rows: (cfg.names !== 'off') + cfg.fingers, songT, paper: cfg.paper, glowR: C.R, state: (n) => (!cfg.hand.includes(n.hand) ? 'off' : judge?.of.has(n) ? ((s) => (s === 'missed' ? 'miss' : s === 'unsure' ? 'past' : s ? 'hit' : Math.abs(n.t - songT) < 0.12 ? 'next' : ''))(judge.of.get(n).state) : wait ? (n.t < wait.t - 0.04 ? 'past' : Math.abs(n.t - wait.t) < 0.04 ? (hits.has(n.midi) ? 'hit' : 'next') : '') : mode === 'demo' ? (n.t + n.d <= songT ? 'past' : n.t <= songT ? 'next' : '') : 'past'),
+    ({ spots, ink: inkBox, pps: pxps, px: linePx } = drawStaff(g, sheet, { W: W - inset.l - dock, band: spot && [spot.t0, spot.t1], H: lineY - staffTop, bleed: inset.l, rows: (cfg.names !== 'off') + cfg.fingers, songT, paper: cfg.paper, own, glowR: C.R, state: (n) => (!cfg.hand.includes(n.hand) ? 'off' : judge?.of.has(n) ? ((s) => (s === 'missed' ? 'miss' : s === 'unsure' ? 'past' : s ? 'hit' : Math.abs(n.t - songT) < 0.12 ? 'next' : ''))(judge.of.get(n).state) : wait ? (n.t < wait.t - 0.04 ? 'past' : Math.abs(n.t - wait.t) < 0.04 ? (hits.has(n.midi) ? 'hit' : 'next') : '') : mode === 'demo' ? (n.t + n.d <= songT ? 'past' : n.t <= songT ? 'next' : '') : 'past'),
       finger: (heads) => (cfg.fingers ? heads.filter((h) => !h.tiedFrom && h.n.f).map((h) => h.n.f).join(' ') : ''), name: (heads) => (cfg.names === 'off' ? '' : heads.map((h) => nameOf(h.n.midi)).join(' ')) }));
     if (dock) g.restore();
     g.restore();
@@ -782,12 +787,33 @@ function fillGrid() {
 function choose(pick) {
   if (cfg.auto) Object.assign(cfg, { bg: theme.bg.id, skin: theme.skin.id }); Object.assign(cfg, { auto: false }, pick); save(); showThemes(); shelf();
 }
-function showThemes() { applyTheme(); $('auto').checked = cfg.auto; press('kind', kind); all('.bgonly').forEach((e) => (e.hidden = kind !== 'bg')); all('.skinonly').forEach((e) => (e.hidden = kind !== 'skin')); for (const b of $('grid').children) b.setAttribute('aria-pressed', b.dataset.id === chosen()); }
-all('.themes').forEach((b) => (b.onclick = () => { setPlaying(false); if (!song) loadSong(SONGS[0]); pvT = -0.5; pvAt = 0; $('themes').showModal(); document.body.classList.add('picking'); showThemes(); fillGrid(); if (phone.matches) $('themes').scrollTop = 0; else $('grid').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'center' }); layout(); }));
+const painted = () => Object.keys(PLAIN).some((k) => cfg.paint[k] !== PLAIN[k]);
+function showThemes() {
+  applyTheme(); $('auto').checked = cfg.auto; press('kind', kind); all('.bgonly').forEach((e) => (e.hidden = kind !== 'bg')); all('.skinonly').forEach((e) => (e.hidden = kind !== 'skin')); all('.pics').forEach((e) => (e.hidden = kind === 'color'));
+  $('paint').hidden = kind !== 'color'; $('ownNote').hidden = kind === 'color' || !painted(); $('plain').disabled = !painted(); $('hue').value = cfg.paint.hue; $('sat').value = cfg.paint.sat;
+  for (const box of all('.swatches')) {
+    const k = box.dataset.k, v = cfg.paint[k], listed = SWATCHES.some((s) => s[1] === v);
+    for (const b of box.querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.c === v);
+    const mine = box.querySelector('label'), base = k === 'ui' ? C.R : `#${theme.plain[k][0]}`; mine.classList.toggle('on', !!v && !listed); mine.style.setProperty('--c', v && !listed ? v : 'transparent'); mine.firstElementChild.value = v || base; box.firstElementChild.style.setProperty('--c', base);
+  }
+ for (const b of $('grid').children) b.setAttribute('aria-pressed', b.dataset.id === chosen());
+}
+function paintWith(pick) { Object.assign(cfg.paint, pick); save(); showThemes(); shelf(); }
+for (const box of all('.swatches')) { // the colour of the note style first, then ready colours, then any colour
+  const k = box.dataset.k, any = document.createElement('label'), pickAny = document.createElement('input');
+  const one = (name, c) => { const b = document.createElement('button'); b.dataset.c = c; b.title = name; b.setAttribute('aria-label', name); if (c) b.style.setProperty('--c', c); b.onclick = () => paintWith({ [k]: c }); return b; };
+  pickAny.type = 'color'; pickAny.setAttribute('aria-label', 'Any color'); pickAny.oninput = () => paintWith({ [k]: pickAny.value }); any.className = 'any'; any.title = 'Any color'; any.append(pickAny);
+  const first = one('Original', ''); first.className = 'orig'; box.append(first, ...SWATCHES.map(([n, c]) => one(n, c)), any);
+}
+$('hue').oninput = (e) => { cfg.paint.hue = +e.target.value; save(); showThemes(); }; $('sat').oninput = (e) => { cfg.paint.sat = +e.target.value; save(); showThemes(); };
+for (const id of ['plain', 'plain2']) $(id).onclick = () => paintWith({ ...PLAIN });
+all('.themes').forEach((b) => (b.onclick = () => { setPlaying(false); if (!song) loadSong(SONGS[0]); pvT = -0.5; pvAt = 0; all('dialog[open]').forEach((d) => d.close()); $('themes').showModal(); document.body.classList.add('picking'); showThemes(); if (kind !== 'color') fillGrid(); if (phone.matches) $('themes').scrollTop = 0; else $('grid').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'center' }); layout(); }));
 $('themes').onclose = () => { document.body.classList.remove('picking'); layout(); };
-$('kind').onclick = (e) => { const v = e.target.dataset.v; if (!v) return; kind = v; group = 'All'; showThemes(); fillGrid(); $('grid').scrollTop = 0; };
+$('kind').onclick = (e) => { const v = e.target.dataset.v; if (!v) return; kind = v; group = 'All'; showThemes(); if (v !== 'color') { fillGrid(); $('grid').scrollTop = 0; } };
 $('auto').onchange = (e) => { if (!e.target.checked) Object.assign(cfg, { bg: theme.bg.id, skin: theme.skin.id }); cfg.auto = e.target.checked; save(); showThemes(); shelf(); };
-$('random').onclick = () => { const any = (a) => a[Math.floor(Math.random() * a.length)].id; choose({ bg: any(BACKGROUNDS), skin: any(SKINS) }); if (!phone.matches) $('grid').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' }); };
+$('random').onclick = () => {
+  if (kind === 'color') { const r = Math.floor(Math.random() * 10), l = (r + 3 + Math.floor(Math.random() * 5)) % 10; return paintWith({ R: SWATCHES[r][1], L: SWATCHES[l][1], hue: Math.round(Math.random() * 35) * 10 - 170 }); }
+  const any = (a) => a[Math.floor(Math.random() * a.length)].id; choose({ bg: any(BACKGROUNDS), skin: any(SKINS) }); if (!phone.matches) $('grid').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' }); };
 $('dim').value = cfg.dim; $('dim').oninput = (e) => { cfg.dim = +e.target.value; save(); };
 $('moving').checked = cfg.moving; $('moving').onchange = (e) => { cfg.moving = e.target.checked; save(); };
 $('burst').checked = cfg.burst; $('burst').onchange = (e) => { cfg.burst = e.target.checked; save(); };
@@ -808,7 +834,7 @@ $('sens').oninput = (e) => { cfg.sens = +e.target.value; if (detector) detector.
 $('a4').onchange = (e) => { cfg.a4 = Math.min(466, Math.max(415, +e.target.value || 440)); e.target.value = cfg.a4; cfg.tuned = 0; detector?.setTuning(cfg.a4); save(); };
 $('names').onchange = (e) => { cfg.names = e.target.value; save(); };
 $('chordOn').onchange = (e) => { cfg.chord = e.target.checked; save(); };
-$('paper').onchange = (e) => { cfg.paper = e.target.value; save(); };
+$('paper').onchange = (e) => { cfg.paper = e.target.value; save(); applyTheme(); };
 $('only').onchange = (e) => { cfg.only = e.target.checked; if (detector) detector.pianoOnly = cfg.only; save(); };
 $('hints').onchange = (e) => { cfg.hints = e.target.checked; save(); };
 $('fingers').onchange = (e) => { cfg.fingers = e.target.checked; save(); };

@@ -9,7 +9,8 @@ and waits until you play the right note.
 - **Two views:** falling notes, or a grand staff that moves sideways.
 - **Add sheet music:** photos, scans, PDF, MusicXML or MIDI files become a song you can play. Long pieces can be put
   together from many photos. Reading pictures is
-  not perfect, so listen once and compare. Opening a PDF needs the internet.
+  not perfect, so listen once and compare ([how well it reads](test/RESULTS.md)). Opening a PDF needs the internet.
+- **Colors:** the Themes button has 100 backgrounds, 100 note styles, and your own colors for each hand.
 - **Song notes:** key, time, style, and the techniques in the song with the bars they are in.
 - **Finger numbers:** a suggested finger for every note, or the ones printed in a MusicXML file.
 - **Step by step or in time:** the song waits for you, or keeps going with a metronome and scores your timing.
