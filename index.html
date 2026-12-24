@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piano</title>
+<meta name="claude:search" content="App luyện piano kiểu nốt rơi, giống Synthesia hay Simply Piano. Nốt rơi xuống bàn phím rồi đứng chờ, micro nghe tiếng đàn và bài chỉ chạy tiếp khi đánh đúng nốt. Có bài mẫu, mở file MIDI, nghe mẫu, đánh tự do hiện tên nốt. Nền xanh đậm, nốt vàng và xanh dương.">
+<meta name="description" content="Luyện piano kiểu nốt rơi: đánh đúng thì bài mới chạy tiếp.">
+<meta name="theme-color" content="#1c2d2a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Piano">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="group first">
+    <select id="song" aria-label="Chọn bài"></select>
+    <button id="import" title="Mở file .mid trên máy">Mở file MIDI</button>
+    <input id="file" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
+  </div>
+  <div class="seg" id="mode" role="group" aria-label="Chế độ">
+    <button data-v="practice">Luyện</button><button data-v="demo">Nghe mẫu</button><button data-v="free">Đánh tự do</button>
+  </div>
+  <div class="group songonly" id="tune">
+    <div class="seg" id="hand" role="group" aria-label="Tay luyện">
+      <button data-v="L">Trái</button><button data-v="LR">Hai tay</button><button data-v="R">Phải</button>
+    </div>
+    <label class="speed">Tốc độ <input id="speed" type="range" min="25" max="150" step="5"><output id="speedOut"></output></label>
+  </div>
+  <div class="group end">
+    <button id="source" aria-live="polite"><i id="meter"></i><span id="sourceText"></span></button>
+    <button id="openSettings">Cài đặt</button>
+  </div>
+</header>
+<main>
+  <canvas id="stage" aria-label="Nốt rơi và bàn phím"></canvas>
+  <div id="heard" aria-live="off"></div>
+  <div id="card" hidden><h1 id="cardTitle"></h1><p id="cardText"></p><button id="cardGo" class="primary"></button></div>
+</main>
+<footer class="songonly">
+  <button id="play" class="primary"></button>
+  <button id="restart">Từ đầu</button>
+  <button id="back" title="Phím ←">Lùi<span class="wide"> 1 nốt</span></button>
+  <button id="skip" title="Phím →">Bỏ qua<span class="wide"> nốt</span></button>
+  <div id="bar" role="slider" tabindex="0" aria-label="Vị trí trong bài" aria-valuemin="0" aria-valuemax="100"><b id="loopMark"></b><i id="fill"></i></div>
+  <button id="loop"></button>
+</footer>
+<dialog id="settings">
+  <h2>Cài đặt</h2>
+  <div id="moved"></div>
+  <label>Nghe đàn qua
+    <select id="input"><option value="mic">Micro</option><option value="midi">Đàn điện cắm cáp (MIDI)</option><option value="none">Không nghe, chỉ bấm phím trên màn hình</option></select></label>
+  <label class="mic">Micro <select id="device"></select></label>
+  <label class="mic">Độ nhạy <input id="sens" type="range" min="0" max="100"></label>
+  <p class="hint mic">Đánh rồi mà app không nhận thì kéo lên. Chưa đánh mà nốt tự chạy thì kéo xuống.</p>
+  <label class="mic">Đàn lên dây theo La = <span><input id="a4" type="number" min="415" max="466" step="1"> Hz</span></label>
+  <label>Tên nốt
+    <select id="names"><option value="vi">Đô Rê Mi</option><option value="en">C D E</option><option value="off">Không hiện</option></select></label>
+  <label class="check"><input id="lenient" type="checkbox"> Hợp âm từ 3 nốt trở lên được thiếu 1 nốt</label>
+  <label class="check"><input id="full" type="checkbox"> Luôn hiện đủ 88 phím</label>
+  <button id="install" hidden>Cài app vào máy</button>
+  <p class="hint" id="installHint" hidden>Muốn có biểu tượng như app: bấm nút Chia sẻ của Safari, rồi chọn Thêm vào MH chính.</p>
+  <form method="dialog"><button class="primary">Xong</button></form>
+</dialog>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

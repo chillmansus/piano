@@ -1,0 +1,28 @@
+// Cho app chạy khi không có mạng. Có mạng thì luôn lấy bản mới nhất, mạng chậm quá 3 giây thì dùng bản đã lưu.
+const CACHE = 'piano-1';
+const ASSETS = ['./', 'style.css', 'manifest.webmanifest', 'js/app.js', 'js/detector.js', 'js/songs.js', 'js/midi.js',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((a) => new Request(a, { cache: 'reload' })))).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys()
+    .then((ks) => Promise.all(ks.filter((k) => k.startsWith('piano-') && k !== CACHE).map((k) => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  const key = req.mode === 'navigate' ? './' : req;
+  const net = fetch(req, req.mode === 'navigate' ? {} : { cache: 'no-cache' }).then(async (res) => {
+    if (res.ok) await (await caches.open(CACHE)).put(key, res.clone());
+    return res;
+  });
+  e.waitUntil(net.catch(() => {}));
+  e.respondWith((async () => {
+    const saved = await caches.match(key, { ignoreSearch: true });
+    if (!saved) return net;
+    return Promise.race([net.catch(() => saved), new Promise((r) => setTimeout(r, 3000, saved))]);
+  })());
+});
