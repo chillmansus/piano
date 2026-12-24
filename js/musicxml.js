@@ -89,7 +89,7 @@ export function parseMusicXml(text) {
           if (pitch && !kid(el, 'cue')) {
             const ties = all(el, 'tie').map((x) => x.attr.type);
             list.push({ midi: STEP[val(pitch, 'step')] + Math.round(+val(pitch, 'alter') || 0) + (+val(pitch, 'octave') + 1) * 12,
-              t: at, d, m: marks(el), staff: parts.length > 1 ? pi + 1 : +val(el, 'staff') || 1, stop: ties.includes('stop') });
+              t: at, d, m: marks(el), fp: +val(kid(kid(el, 'notations'), 'technical'), 'fingering') || 0, staff: parts.length > 1 ? pi + 1 : +val(el, 'staff') || 1, stop: ties.includes('stop') });
           }
         }
       }
@@ -106,7 +106,7 @@ export function parseMusicXml(text) {
     for (const e of evs) if (e.midi >= 21 && e.midi <= 108) {
       const t = at(e.t), d = at(e.t + e.d) - t, hand = single ? 'R' : e.staff === 1 ? 'R' : 'L';
       const prev = e.stop && notes.findLast((n) => n.midi === e.midi && n.hand === hand && Math.abs(n.t + n.d - t) < 0.03);
-      if (prev) { prev.d += d; prev.l += e.d; } else notes.push({ midi: e.midi, t, d, hand, q: total + e.t, l: e.d, ...(e.m && { m: e.m }) });
+      if (prev) { prev.d += d; prev.l += e.d; } else notes.push({ midi: e.midi, t, d, hand, q: total + e.t, l: e.d, ...(e.m && { m: e.m }), ...(e.fp >= 1 && e.fp <= 5 && { fp: e.fp }) });
     }
     starts.push(total); total += len[mi] || 0; sec = at(len[mi] || 0);
     if (marks.length) bpm = marks.at(-1).tempo;

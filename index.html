@@ -64,9 +64,10 @@
 <section id="card" hidden>
   <h1 id="cardTitle"></h1><p id="cardText"></p>
   <div id="options">
-    <div class="seg" id="mode" role="group" aria-label="Mode"><button data-v="practice">I play</button><button data-v="demo">Listen first</button></div>
+    <div class="seg" id="mode" role="group" aria-label="Mode"><button data-v="demo">Listen</button><button data-v="practice">Step by step</button><button data-v="time">In time</button></div>
     <div class="seg" id="hand" role="group" aria-label="Hand"><button data-v="L">Left</button><button data-v="LR">Both hands</button><button data-v="R">Right</button></div>
     <label class="row">Speed <input id="speed" type="range" min="25" max="150" step="5"><output id="speedOut"></output></label>
+    <label class="check" id="clickRow"><input id="click" type="checkbox" role="switch"> Metronome</label>
   </div>
   <label class="row" id="nameRow" hidden>Name <input id="name" type="text" maxlength="80" autocomplete="off"></label>
   <div id="work" hidden><i></i></div>
@@ -84,9 +85,12 @@
       <button id="free" class="big"><svg><use href="#i-mic"/></svg><span><b>Free play</b><small>See the name of every note you play</small></span></button>
     </div>
     <input id="file" type="file" multiple hidden>
+    <section id="today" aria-label="Today"><button id="diaryOpen" aria-describedby="diaryHint"></button><span id="diaryHint" hidden>Opens your practice diary</span><div id="plan"></div></section>
     <h2 id="mineHead" hidden>Your songs</h2><div class="songs" id="mine"></div>
-    <h2>Songs to learn</h2><div class="songs" id="songs"></div>
-    <h2>Techniques</h2><p class="hint under">Short exercises. Each one teaches one thing you will meet in real songs.</p><div class="songs" id="lessons"></div>
+    <div class="seg" id="shelf" role="group" aria-label="What to show"><button data-v="path">Path</button><button data-v="songs">All songs</button><button data-v="lessons">Techniques</button></div>
+    <div id="pathTab"><p class="hint under">Go from top to bottom. One star: few slips. Two: in time. Three: in time at full speed.</p><div id="path"></div></div>
+    <div id="songsTab" hidden><div class="songs" id="songs"></div></div>
+    <div id="lessonsTab" hidden><p class="hint under">Short exercises. Each one teaches one thing you will meet in real songs.</p><div class="songs" id="lessons"></div></div>
     <button id="install" hidden>Install the app</button>
     <p class="hint" id="installHint" hidden>To add the app to your home screen, tap Share in Safari, then Add to Home Screen.</p>
   </div>
@@ -108,7 +112,14 @@
 
 <dialog id="about" aria-labelledby="aboutTitle">
   <div class="head"><h2 id="aboutTitle"></h2><button class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
-  <div class="body"><p id="aboutText"></p><dl id="facts"></dl><h3 id="techHead">Techniques in this song</h3><div id="techs"></div></div>
+  <div class="body"><p id="aboutText"></p><dl id="facts" class="facts"></dl><h3 id="techHead">Techniques in this song</h3><div id="techs"></div></div>
+</dialog>
+
+<dialog id="diary" aria-labelledby="diaryTitle">
+  <div class="head"><h2 id="diaryTitle">Practice diary</h2><button class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+  <div class="body"><div id="weekBig"></div><dl id="diaryFacts" class="facts"></dl>
+    <label class="row">Daily goal <select id="goal"><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="20">20 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option></select></label>
+    <h3>Bars to fix</h3><p class="hint" id="weakNote"></p><div id="weak"></div><p class="hint">Only time when you really play is counted. The diary stays on this device.</p></div>
 </dialog>
 
 <dialog id="settings" aria-labelledby="settingsTitle">
@@ -122,6 +133,8 @@
     <label class="row mic">Piano tuned to A = <span><input id="a4" type="number" inputmode="numeric" min="415" max="466" step="1"> Hz</span></label>
     <label class="row">Note names <select id="names"><option value="en">C D E</option><option value="vi">Do Re Mi</option><option value="off">Hidden</option></select></label>
     <label class="row">Sheet music paper <select id="paper"><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    <label class="check"><input id="fingers" type="checkbox" role="switch"> Show finger numbers</label>
+    <p class="hint">1 is the thumb and 5 is the little finger. The numbers are suggestions, so change them if your hand prefers it.</p>
     <label class="check"><input id="hints" type="checkbox" role="switch"> Show technique names while playing</label>
     <label class="check"><input id="lenient" type="checkbox" role="switch"> In chords of 3 or more, one note may be missed</label>
     <label class="check"><input id="full" type="checkbox" role="switch"> Always show all 88 keys</label>

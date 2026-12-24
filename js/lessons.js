@@ -45,6 +45,15 @@ export const LESSONS = [
 ];
 
 export const ABOUT = {
+  'Hot Cross Buns': ['Children\'s song', 'An old English street cry for selling Easter buns. Only three notes, so it is a good very first song.', 'Rest three fingers on C, D and E and leave them there. Count out loud.', ['legato']],
+  'Mary Had a Little Lamb': ['Children\'s song', 'An American song from the 1800s. Edison spoke its words in his first sound recording in 1877.', 'Your hand stays in one place the whole time. Try not to look down.', ['legato']],
+  'Au Clair de la Lune': ['Folk song', 'A French song from the 1700s about a neighbour in the moonlight. The first line comes back at the end.', 'The middle part walks down to a low G, so open your hand a little to the left.', ['legato']],
+  'Lightly Row': ['Folk song', 'A German tune that many beginners learn first. It uses only five notes in the right hand.', 'One finger per key, C to G. Play each short group in one breath.', ['legato']],
+  'Frère Jacques': ['Round', 'A French song that people sing one after another. Every bar is played twice.', 'Make the second time softer, like an echo. Keep the quick notes even.', ['legato']],
+  'Happy Birthday': ['Party song', 'The Hill sisters wrote the tune in 1893 as a morning greeting for school children.', 'The big leap on the third line is the hard part. Look at the high G before you jump.', ['legato']],
+  'Amazing Grace': ['Hymn', 'John Newton wrote the words in the 1770s. The tune was added in America about 60 years later.', 'Take your time and let the long notes ring. Breathe where a singer would breathe.', ['legato']],
+  'Canon in D': ['Canon, a tune that follows itself', 'Pachelbel wrote it in the late 1600s. The left hand repeats the same eight notes from start to end. This is a short, simple version.', 'Learn the eight left-hand notes by heart first. Then the right hand can float over them.', ['legato']],
+  'Greensleeves': ['English ballad', 'It was already famous in Shakespeare\'s time. The mood changes from sad to bright in the second half.', 'Roll the left hand gently and keep it softer than the tune.', ['legato']],
   'Twinkle Twinkle Little Star': ['Children\'s song', 'An old French tune from the 1700s. Mozart wrote variations on it. Every line comes back, so once you know two lines you know the song.', 'Play each line in one smooth breath and lift your hand a little before the next.', ['legato']],
   'Jingle Bells': ['Winter song', 'James Lord Pierpont wrote it in 1857 about a sleigh ride. The repeated notes are the bells.', 'Keep the repeated notes light and bouncy. Let the left hand sit quietly under them.', ['staccato']],
   'Ode to Joy': ['Hymn-like melody', 'The big tune from the last part of Beethoven\'s Symphony No. 9, from 1824. It almost only moves by step.', 'Play it very smoothly. Listen for the long-short rhythm at the end of each line.', ['legato']],
@@ -53,3 +62,14 @@ export const ABOUT = {
   'Silent Night': ['Lullaby', 'Franz Gruber wrote it for Christmas Eve 1818 in Austria. It rocks gently like a cradle.', 'Lean softly on beat 1 and let the dotted notes float. Never hurry.', ['legato']],
   'We Wish You a Merry Christmas': ['Carol with a waltz feel', 'A traditional English carol. It begins with one note before the first full bar, called an upbeat.', 'Play the upbeat lightly and put the weight on the next note. Keep the quick notes even.', ['waltz']],
 };
+
+// From the first notes to Für Elise. Names are song ids or technique lessons.
+export const PATH = [
+  ['First notes', ['Hot Cross Buns', 'Mary Had a Little Lamb', 'lesson-legato', 'Au Clair de la Lune']],
+  ['Two hands', ['Lightly Row', 'lesson-staccato', 'Frère Jacques', 'Twinkle Twinkle Little Star']],
+  ['Feel the beat', ['lesson-dotted', 'Ode to Joy', 'Jingle Bells', 'Happy Birthday', 'lesson-slur']],
+  ['Move your hand', ['lesson-scale', 'lesson-waltz', 'We Wish You a Merry Christmas', 'Amazing Grace', 'Minuet in G']],
+  ['Chords', ['lesson-chords', 'lesson-broken', 'lesson-alberti', 'Silent Night', 'Canon in D']],
+  ['Colour', ['lesson-triplets', 'lesson-syncopation', 'lesson-grace', 'lesson-octaves', 'Greensleeves']],
+  ['Fast and far', ['lesson-roll', 'lesson-mordent', 'lesson-jumps', 'lesson-trill', 'lesson-gliss', 'Für Elise']],
+];

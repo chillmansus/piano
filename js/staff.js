@@ -82,15 +82,17 @@ export function engrave(song) {
   const slurs = []; for (const s of [0, 1]) { const at = new Map(); for (const c of chords) if (c.s === s && c.heads) for (const h of c.heads) if (!h.tiedFrom) at.set(h.n, c); let open = null; for (const { n } of notes) { const c = at.get(n); if (!c || !n.m) continue; if (n.m.includes('e') && open) { slurs.push({ a: open, b: c, s }); open = null; } if (n.m.includes('s')) open = c; } }
   chords.sort((p, r) => p.t - r.t);
   const gaps = pairs.slice(1).map((p, i) => p[1] - pairs[i][1]).filter((g) => g > 0.03).sort((x, y) => x - y);
-  return { key, slurs, bars: bars.map((q) => time(q)), chords, tight: gaps[Math.floor(gaps.length * 0.12)] || 0.5, long: Math.max(0, ...chords.map((c) => (c.l || 0) * spq)) + 1 };
+  // counts in each bar: quarters, or eighths in short and uneven bars and where notes come in threes
+  const per = bars.slice(1).map((b, i) => { const l = b - bars[i]; return Math.max(1, Math.round(l < 1.9 || beat === 1.5 || Math.abs(l - Math.round(l)) > 0.1 ? l * 2 : l)); });
+  return { key, slurs, per, bars: bars.map((q) => time(q)), chords, tight: gaps[Math.floor(gaps.length * 0.12)] || 0.5, long: Math.max(0, ...chords.map((c) => (c.l || 0) * spq)) + 1 };
 }
 
 const paths = {};
 const outline = (k) => (paths[k] ??= new Path2D(OUTLINES[k]));
-const INK = { light: { paper: 'rgba(250,246,236,.94)', solid: '#faf6ec', ink: '#1b1a1e', line: '#8d8779', R: '#c2410c', L: '#1d5fbf', good: '#0f8a4a' }, dark: { paper: 'rgba(9,12,18,.72)', solid: '#0b0f16', ink: '#f2f0ea', line: '#7c8494', R: '#ffb54a', L: '#6fb8ff', good: '#62e39a' } };
+const INK = { light: { paper: 'rgba(250,246,236,.94)', solid: '#faf6ec', ink: '#1b1a1e', line: '#8d8779', R: '#c2410c', L: '#1d5fbf', good: '#0f8a4a', bad: '#b3261e' }, dark: { paper: 'rgba(9,12,18,.72)', solid: '#0b0f16', ink: '#f2f0ea', line: '#7c8494', R: '#ffb54a', L: '#6fb8ff', good: '#62e39a', bad: '#ff8a7c' } };
 
 // state(note) says 'next', 'hit', 'past', 'off' (other hand) or ''.
-export function drawStaff(g, e, { W, H, songT, state, name, paper, glowR, bleed = 0 }) {
+export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR, bleed = 0 }) {
   const c = INK[paper] || INK.light, sp = Math.max(5.5, Math.min(13, H / 27, W / 32)), y0 = Math.round(H / 2 - 7 * sp), tops = [y0, y0 + 10 * sp];
   const pps = Math.max(80, Math.min(sp * 26, (2.5 * sp) / e.tight)), keyW = Math.abs(e.key) * sp, leftW = Math.round(sp * 4.6 + keyW), px = Math.round(Math.max(leftW + sp * 4, W * 0.26));
   const X = (t) => px + (t - songT) * pps, Y = (s, step) => tops[s] + ((TOP[s] - step) * sp) / 2;
@@ -105,7 +107,7 @@ export function drawStaff(g, e, { W, H, songT, state, name, paper, glowR, bleed 
   g.globalAlpha = paper === 'dark' ? 0.3 : 0.24; g.fillStyle = grad; g.fillRect(px - sp * 2.4, pt, sp * 4.8, pb - pt); g.restore();
   const hw = 1.3 * sp, spots = [];
   const beams = new Set();
-  const colorOf = (h) => { const s = state(h.n); return s === 'hit' || (s === 'past' && !h.tiedFrom) ? c.good : s === 'next' ? c[h.n.hand] : c.ink; };
+  const colorOf = (h) => { const s = state(h.n); return s === 'hit' || (s === 'past' && !h.tiedFrom) ? c.good : s === 'miss' ? c.bad : s === 'next' ? c[h.n.hand] : c.ink; };
   const fade = (h) => { const s = state(h.n); return s === 'off' ? 0.25 : s === 'past' ? 0.5 : 1; };
   const from = songT - px / pps - e.long, to = songT + (W - px) / pps + 0.3;
   for (const ch of e.chords) {
@@ -139,7 +141,9 @@ export function drawStaff(g, e, { W, H, songT, state, name, paper, glowR, bleed 
         if (ch.base < 1) glyph(ch.base >= 0.5 ? (ch.up ? 'E240' : 'E241') : ch.up ? 'E242' : 'E243', sx - 0.5, end, main);
       }
     }
-    const tag = name(ch.heads); if (tag && ch.heads.some((h) => !h.tiedFrom)) { g.fillStyle = main; g.font = `700 ${Math.round(sp * 1.35)}px ui-rounded,system-ui,sans-serif`; g.textAlign = 'center'; g.fillText(tag, x, ch.s ? Math.max(bottom + 3 * sp, Y(1, low.step) + (ch.up ? 1.9 : 5) * sp) : Math.min(y0 - 2.6 * sp, Y(0, top.step) - (ch.up ? 4.4 : 1.2) * sp)); }
+    const nums = ch.heads.some((h) => !h.tiedFrom) ? finger(ch.heads) : '', out = ch.s ? 1 : -1, edge = ch.s ? Math.max(bottom + 3 * sp, Y(1, low.step) + (ch.up ? 1.9 : 5) * sp) : Math.min(y0 - 2.6 * sp, Y(0, top.step) - (ch.up ? 4.4 : 1.2) * sp);
+    if (nums) { g.fillStyle = c.ink; g.font = `600 ${Math.round(sp * 1.3)}px system-ui,sans-serif`; g.textAlign = 'center'; g.fillText(nums, x, edge); }
+    const tag = name(ch.heads); if (tag && ch.heads.some((h) => !h.tiedFrom)) { g.fillStyle = main; g.font = `700 ${Math.round(sp * 1.35)}px ui-rounded,system-ui,sans-serif`; g.textAlign = 'center'; g.fillText(tag, x, edge + (nums ? out * 1.55 * sp : 0)); }
     g.globalAlpha = 1;
   }
   for (const b of beams) {
