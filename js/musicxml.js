@@ -59,13 +59,14 @@ export function parseMusicXml(text) {
   if (piano.length) parts = [piano[0]]; // songs with a voice line: keep only the piano part
   parts = parts.slice(0, 2);
   const notes = [], order = playOrder(all(parts[0], 'measure'));
+  const starts = []; let key, total = 0;
   const len = []; // length in quarters of every written measure
   const raw = parts.map((p, pi) => {
     let div = 1, chordAt = 0; const out = [];
     all(p, 'measure').forEach((m, mi) => {
       let t = 0, max = 0; const list = [];
       for (const el of m.kids) {
-        if (el.name === 'attributes') div = +val(el, 'divisions') || div;
+        if (el.name === 'attributes') { div = +val(el, 'divisions') || div; const k = kid(el, 'key'); if (k) key ??= +val(k, 'fifths') || 0; }
         else if (el.name === 'backup') t -= +val(el, 'duration') / div;
         else if (el.name === 'forward') { t += +val(el, 'duration') / div; max = Math.max(max, t); }
         else if (el.name === 'sound' && el.attr.tempo) list.push({ tempo: +el.attr.tempo, t });
@@ -94,14 +95,14 @@ export function parseMusicXml(text) {
     for (const e of evs) if (e.midi >= 21 && e.midi <= 108) {
       const t = at(e.t), d = at(e.t + e.d) - t, hand = single ? 'R' : e.staff === 1 ? 'R' : 'L';
       const prev = e.stop && notes.findLast((n) => n.midi === e.midi && n.hand === hand && Math.abs(n.t + n.d - t) < 0.03);
-      if (prev) prev.d += d; else notes.push({ midi: e.midi, t, d, hand });
+      if (prev) { prev.d += d; prev.l += e.d; } else notes.push({ midi: e.midi, t, d, hand, q: total + e.t, l: e.d });
     }
-    sec = at(len[mi] || 0);
+    starts.push(total); total += len[mi] || 0; sec = at(len[mi] || 0);
     if (marks.length) bpm = marks.at(-1).tempo;
   }
   if (!notes.length) throw new Error('This score has no notes in it.');
   const work = kid(score, 'work');
-  return { title: (work && val(work, 'work-title')) || val(score, 'movement-title') || '', notes: notes.sort((a, b) => a.t - b.t || a.midi - b.midi) };
+  return { title: (work && val(work, 'work-title')) || val(score, 'movement-title') || '', key: key || 0, bars: starts, notes: notes.sort((a, b) => a.t - b.t || a.midi - b.midi) };
 }
 
 // .mxl is a zip: find the score inside and unpack it

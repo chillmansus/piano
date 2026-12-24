@@ -1,12 +1,12 @@
-// Đọc file .mid thành danh sách nốt { midi, t, d, hand } (giây)
+// Reads a .mid file into { notes: [{ midi, t, d, hand, q, l }], bars, key }. t and d are seconds, q and l quarter notes.
 export function parseMidi(buffer) {
   const v = new DataView(buffer);
   const tag = (o) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
-  if (v.byteLength < 14 || tag(0) !== 'MThd') throw new Error('Đây không phải file MIDI.');
+  if (v.byteLength < 14 || tag(0) !== 'MThd') throw new Error('This is not a MIDI file.');
   const div = v.getUint16(12);
-  if (div & 0x8000) throw new Error('File MIDI dùng kiểu thời gian SMPTE, app chưa đọc được.');
+  if (div & 0x8000) throw new Error('This MIDI file uses SMPTE timing, which the app cannot read.');
   let o = 8 + v.getUint32(4);
-  const tempos = [{ tick: 0, us: 500000 }], tracks = [];
+  const tempos = [{ tick: 0, us: 500000 }], tracks = [], meters = []; let key;
   while (o + 8 <= v.byteLength) {
     const isTrack = tag(o) === 'MTrk', end = Math.min(v.byteLength, o + 8 + v.getUint32(o + 4));
     o += 8;
@@ -25,12 +25,14 @@ export function parseMidi(buffer) {
       if (b === 0xff) {
         const type = v.getUint8(o++), len = vlq();
         if (type === 0x51) tempos.push({ tick, us: (v.getUint8(o) << 16) | (v.getUint8(o + 1) << 8) | v.getUint8(o + 2) });
+        if (type === 0x58) meters.push({ tick, bar: (v.getUint8(o) * 4) / 2 ** v.getUint8(o + 1) });
+        if (type === 0x59) key ??= v.getInt8(o);
         o += len;
       } else if (b >= 0xf0) { const len = vlq(); o += len; }
       else {
         const kind = b >> 4, ch = b & 15, d1 = v.getUint8(o++);
         const d2 = kind === 12 || kind === 13 ? 0 : v.getUint8(o++);
-        if (ch === 9) continue; // trống
+        if (ch === 9) continue; // drums
         const key = (ch << 7) | d1;
         if (kind === 9 && d2 > 0) { if (!open.has(key)) open.set(key, []); open.get(key).push(tick); }
         else if (kind === 8 || kind === 9) close(key);
@@ -40,7 +42,7 @@ export function parseMidi(buffer) {
     if (notes.length) tracks.push(notes);
     o = end;
   }
-  if (!tracks.length) throw new Error('File MIDI này không có nốt nào.');
+  if (!tracks.length) throw new Error('This MIDI file has no notes in it.');
 
   tempos.sort((a, b) => a.tick - b.tick);
   let sec = 0;
@@ -54,14 +56,18 @@ export function parseMidi(buffer) {
     return m.sec + ((tick - m.tick) * m.us) / 1e6 / div;
   };
   const mean = (a) => a.reduce((s, n) => s + n.midi, 0) / a.length;
-  // Hai track: cao là tay phải, thấp là tay trái. Còn lại thì chia ở nốt Đô giữa.
+  // Two tracks: the higher one is the right hand. Otherwise split at middle C.
   const two = tracks.length === 2, rightTrack = two && mean(tracks[0]) >= mean(tracks[1]) ? 0 : 1;
   const notes = tracks.flatMap((tr, i) => tr.map((n) => ({
-    midi: n.midi, t: toSec(n.on), d: Math.max(0.05, toSec(n.off) - toSec(n.on)),
+    midi: n.midi, t: toSec(n.on), d: Math.max(0.05, toSec(n.off) - toSec(n.on)), q: n.on / div, l: Math.max(0.1, (n.off - n.on) / div),
     hand: (two ? i === rightTrack : n.midi >= 60) ? 'R' : 'L',
   }))).filter((n) => n.midi >= 21 && n.midi <= 108);
-  if (!notes.length) throw new Error('File MIDI này không có nốt nào nằm trên phím piano.');
-  const start = Math.min(...notes.map((n) => n.t));
+  if (!notes.length) throw new Error('This MIDI file has no notes a piano can play.');
+  const start = Math.min(...notes.map((n) => n.t)), end = Math.max(...notes.map((n) => n.q + n.l)), first = Math.min(...notes.map((n) => n.q));
   for (const n of notes) n.t -= start;
-  return notes.sort((a, b) => a.t - b.t || a.midi - b.midi);
+  // bar lines from the time signatures, starting at the bar the first note is in
+  const bars = []; meters.sort((a, b) => a.tick - b.tick);
+  for (let q = 0, i = -1; q < end && bars.length < 5000;) { while (meters[i + 1] && meters[i + 1].tick / div <= q + 0.01) i++; bars.push(q); q += meters[i]?.bar || 4; }
+  while (bars.length > 1 && bars[1] <= first + 0.01) bars.shift();
+  return { notes: notes.sort((a, b) => a.t - b.t || a.midi - b.midi), bars, key };
 }

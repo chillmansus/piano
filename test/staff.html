@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#35466a}canvas{display:block;margin-bottom:6px}</style>
+<script type="module">
+import { engrave, drawStaff } from '../js/staff.js'; import { SONGS } from '../js/songs.js'; import { parseMusicXml } from '../js/musicxml.js'; import { makeScore } from './score.mjs';
+const hard = parseMusicXml(makeScore(4, { measures: 14, level: 3 }).xml);
+for (const [song, t, paper] of [[SONGS[1], 2.2, 'light'], [SONGS[4], 3.2, 'dark'], [hard, 4, 'light']]) { const c = document.createElement('canvas'); c.width = 1500; c.height = 300; document.body.append(c); const e = engrave(song);
+  drawStaff(c.getContext('2d'), e, { W: 1500, H: 300, songT: t, paper, glowR: '#ff8a3a', state: (n) => (n.t < t - 0.05 ? 'past' : n.t < t + 0.35 ? 'next' : ''), name: () => '' }); }
+window.done = 1;
+</script>

@@ -534,7 +534,7 @@ function misfit(m, usual) {
 // Turns the pages' symbols into notes with times, in quarters.
 export function toNotes(pages) {
   const measures = [], systems = pages.flatMap((p) => p.systems).filter((s) => s.items.some((i) => i.heads.length));
-  if (!systems.length) return { notes: [], measures: 0 };
+  if (!systems.length) return { notes: [], measures: 0, bars: [], key: 0 };
   // the key is the same on most lines: trust the majority, unless it changes for several lines
   const keyOf = (s) => { const k = s.keys.filter((v) => v !== undefined); return k.length > 1 && k[0] !== k[1] ? (Math.abs(k[0]) > Math.abs(k[1]) ? k[0] : k[1]) : k[0] || 0; };
   const keys = systems.map(keyOf).map((v, i, a) => { const n = a.slice(Math.max(0, i - 2), i + 3), c = (q) => n.filter((z) => z === q).length; return n.reduce((b, q) => (c(q) > c(b) ? q : b), v); });
@@ -577,9 +577,9 @@ export function toNotes(pages) {
       best.it.d = best.d; Object.assign(m, clock(m.cols)); cost = misfit(m, usual); m.fixed = true;
     }
   }
-  const notes = []; let T = 0, odd = 0; const lastOf = new Map();
+  const notes = [], bars = []; let T = 0, odd = 0; const lastOf = new Map();
   measures.forEach((m, mi) => {
-    if (m.rest) { T += usual; return; }
+    bars.push(T); if (m.rest) { T += usual; return; }
     let len = Math.abs(m.len - usual) < 0.01 ? m.len : m.last < usual && (mi > 0 || m.len > usual) && mi < measures.length - 1 ? usual : m.len;
     if (Math.abs(m.len - usual) > 0.01 && mi && mi < measures.length - 1) odd++;
     for (const c of m.cols) for (const it of c.items) for (const z of it.heads) {
@@ -595,5 +595,5 @@ export function toNotes(pages) {
     }
     T += len;
   });
-  return { notes: notes.sort((a, b) => a.q - b.q || a.midi - b.midi), measures: measures.length, odd, usual };
+  return { notes: notes.sort((a, b) => a.q - b.q || a.midi - b.midi), measures: measures.length, odd, usual, bars, key: keys.reduce((b, v, _, a) => (a.filter((z) => z === v).length > a.filter((z) => z === b).length ? v : b), keys[0]) };
 }
