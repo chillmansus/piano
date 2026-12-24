@@ -1,0 +1,130 @@
+// Reads MusicXML (.musicxml, .xml) and compressed .mxl into { notes, title }.
+// Has its own small XML reader so it also runs in Node and in workers.
+function parseXml(text) {
+  const root = { name: '#', attr: {}, kids: [], text: '' }, stack = [root];
+  const re = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<!DOCTYPE[^>[]*(?:\[[\s\S]*?\])?[^>]*>|<\?[\s\S]*?\?>|<\/([^\s>]+)\s*>|<([^\s/>]+)((?:\s+[^\s=>/]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
+  const un = (s) => s.replace(/&(#x?[\da-f]+|\w+);/gi, (m, e) => (e[0] === '#' ? String.fromCodePoint(e[1] === 'x' ? parseInt(e.slice(2), 16) : +e.slice(1)) : { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[e] ?? m));
+  for (let m; (m = re.exec(text));) {
+    const top = stack.at(-1);
+    if (m[2]) { if (stack.length > 1) stack.pop(); }
+    else if (m[3]) {
+      const n = { name: m[3], attr: {}, kids: [], text: '' };
+      for (const a of m[4].matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) n.attr[a[1]] = un(a[2] ?? a[3]);
+      top.kids.push(n);
+      if (!m[5]) stack.push(n);
+    } else if (m[6] || m[1]) top.text += m[1] ?? un(m[6]);
+  }
+  return root;
+}
+const kid = (n, name) => n?.kids.find((k) => k.name === name);
+const all = (n, name) => n.kids.filter((k) => k.name === name);
+const val = (n, name) => kid(n, name)?.text.trim();
+const STEP = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+
+// Order in which measures are played, with repeats and first/second endings.
+function playOrder(measures) {
+  const out = []; let start = 0, pass = 1, i = 0;
+  const info = measures.map((m) => {
+    const r = { fwd: false, back: 0, end: null, stop: false };
+    for (const b of all(m, 'barline')) {
+      const rep = kid(b, 'repeat'), en = kid(b, 'ending');
+      if (rep?.attr.direction === 'forward') r.fwd = true;
+      if (rep?.attr.direction === 'backward') r.back = +(rep.attr.times || 2);
+      if (en?.attr.type === 'start') r.end = (en.attr.number || '1').split(/[\s,]+/).map(Number);
+      if (en && en.attr.type !== 'start') r.stop = true;
+    }
+    return r;
+  });
+  let ending = null;
+  while (i < measures.length && out.length < 5000) {
+    const f = info[i];
+    if (f.fwd && start !== i) { start = i; pass = 1; }
+    if (f.end) ending = f.end;
+    if (!ending || ending.includes(pass)) out.push(i);
+    const played = !ending || ending.includes(pass);
+    if (f.stop) ending = null;
+    if (f.back && played && pass < f.back) { pass++; i = start; ending = null; continue; }
+    if (f.back && played) { pass = 1; start = i + 1; }
+    i++;
+  }
+  return out;
+}
+
+export function parseMusicXml(text) {
+  const score = parseXml(text).kids.find((k) => k.name === 'score-partwise');
+  if (!score) throw new Error(/<score-timewise/.test(text) ? 'This MusicXML uses the rare "timewise" layout. Export it again as partwise.' : 'This is not a MusicXML score.');
+  let parts = all(score, 'part');
+  const staves = (p) => Math.max(1, ...p.kids.flatMap((m) => all(m, 'attributes')).map((a) => +val(a, 'staves') || 1));
+  const piano = parts.filter((p) => staves(p) >= 2);
+  if (piano.length) parts = [piano[0]]; // songs with a voice line: keep only the piano part
+  parts = parts.slice(0, 2);
+  const notes = [], order = playOrder(all(parts[0], 'measure'));
+  const len = []; // length in quarters of every written measure
+  const raw = parts.map((p, pi) => {
+    let div = 1, chordAt = 0; const out = [];
+    all(p, 'measure').forEach((m, mi) => {
+      let t = 0, max = 0; const list = [];
+      for (const el of m.kids) {
+        if (el.name === 'attributes') div = +val(el, 'divisions') || div;
+        else if (el.name === 'backup') t -= +val(el, 'duration') / div;
+        else if (el.name === 'forward') { t += +val(el, 'duration') / div; max = Math.max(max, t); }
+        else if (el.name === 'sound' && el.attr.tempo) list.push({ tempo: +el.attr.tempo, t });
+        else if (el.name === 'direction') {
+          const s = kid(el, 'sound'); if (s?.attr.tempo) list.push({ tempo: +s.attr.tempo, t });
+        } else if (el.name === 'note' && !kid(el, 'grace')) {
+          const d = (+val(el, 'duration') || 0) / div, at = kid(el, 'chord') ? chordAt : t, pitch = kid(el, 'pitch');
+          if (!kid(el, 'chord')) { chordAt = t; t += d; max = Math.max(max, t); }
+          if (pitch && !kid(el, 'cue')) {
+            const ties = all(el, 'tie').map((x) => x.attr.type);
+            list.push({ midi: STEP[val(pitch, 'step')] + Math.round(+val(pitch, 'alter') || 0) + (+val(pitch, 'octave') + 1) * 12,
+              t: at, d, staff: parts.length > 1 ? pi + 1 : +val(el, 'staff') || 1, stop: ties.includes('stop') });
+          }
+        }
+      }
+      len[mi] = Math.max(len[mi] || 0, max); out.push(list);
+    });
+    return out;
+  });
+  let sec = 0, bpm = 100;
+  const single = parts.length === 1 && staves(parts[0]) === 1;
+  for (const mi of order) {
+    const evs = raw.flatMap((p) => p[mi] || []);
+    const marks = evs.filter((e) => e.tempo > 0).sort((a, b) => a.t - b.t);
+    const at = (q) => { let s = sec, last = 0, b = bpm; for (const m of marks) { if (m.t >= q) break; s += ((m.t - last) * 60) / b; last = m.t; b = m.tempo; } return s + ((q - last) * 60) / b; };
+    for (const e of evs) if (e.midi >= 21 && e.midi <= 108) {
+      const t = at(e.t), d = at(e.t + e.d) - t, hand = single ? 'R' : e.staff === 1 ? 'R' : 'L';
+      const prev = e.stop && notes.findLast((n) => n.midi === e.midi && n.hand === hand && Math.abs(n.t + n.d - t) < 0.03);
+      if (prev) prev.d += d; else notes.push({ midi: e.midi, t, d, hand });
+    }
+    sec = at(len[mi] || 0);
+    if (marks.length) bpm = marks.at(-1).tempo;
+  }
+  if (!notes.length) throw new Error('This score has no notes in it.');
+  const work = kid(score, 'work');
+  return { title: (work && val(work, 'work-title')) || val(score, 'movement-title') || '', notes: notes.sort((a, b) => a.t - b.t || a.midi - b.midi) };
+}
+
+// .mxl is a zip: find the score inside and unpack it
+export async function readMxl(buffer) {
+  const v = new DataView(buffer), files = new Map();
+  let e = v.byteLength - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('This .mxl file is damaged.');
+  let o = v.getUint32(e + 16, true);
+  for (let i = 0; i < v.getUint16(e + 10, true); i++) {
+    const n = v.getUint16(o + 28, true), name = new TextDecoder().decode(new Uint8Array(buffer, o + 46, n));
+    files.set(name, { method: v.getUint16(o + 10, true), size: v.getUint32(o + 20, true), at: v.getUint32(o + 42, true) });
+    o += 46 + n + v.getUint16(o + 30, true) + v.getUint16(o + 32, true);
+  }
+  const read = async (name) => {
+    const f = files.get(name);
+    if (!f) return '';
+    const start = f.at + 30 + v.getUint16(f.at + 26, true) + v.getUint16(f.at + 28, true), data = new Uint8Array(buffer, start, f.size);
+    if (!f.method) return new TextDecoder().decode(data);
+    return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  };
+  const main = /full-path\s*=\s*["']([^"']+)/.exec(await read('META-INF/container.xml'))?.[1];
+  const name = files.has(main) ? main : [...files.keys()].find((k) => /\.(musicxml|xml)$/i.test(k) && !k.startsWith('META-INF'));
+  if (!name) throw new Error('There is no score inside this .mxl file.');
+  return read(name);
+}
