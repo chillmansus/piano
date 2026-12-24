@@ -1,5 +1,5 @@
 // Lets the app run offline. Online it always takes the newest files; after 3 slow seconds it uses the saved ones.
-const CACHE = 'piano-5';
+const CACHE = 'piano-6';
 const ASSETS = ['./', 'style.css', 'manifest.webmanifest', 
   ...['app', 'detector', 'songs', 'midi', 'musicxml', 'import', 'omr', 'omr-glyphs', 'omr-worker', 'scenes', 'skins', 'gfx', 'particles', 'staff', 'glyphs', 'season', 'lessons', 'technique', 'fingers', 'timing', 'diary', 'chords'].map((f) => `js/${f}.js`),
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];

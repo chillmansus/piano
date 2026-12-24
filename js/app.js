@@ -667,14 +667,14 @@ $('chordPlay').onclick = () => { const c = spot?.c || chordAt(Math.max(0, songT)
 
 // ---------- Adding songs ----------
 let reading = null;
-$('import').onclick = () => $('file').click();
+$('import').onclick = () => showTray();
 // Pages wait in a tray, so a long piece can be put together from many photos
 let tray = [];
 const drop = (p) => p.url && URL.revokeObjectURL(p.url), emptyTray = () => { tray.forEach(drop); tray = []; };
 function addPages(files) { for (const file of inOrder(files).filter(isPage)) tray.push({ file, turn: 0, url: isPhoto(file) ? URL.createObjectURL(file) : '' }); showTray(); }
 function showTray() {
-  if (!tray.length) { $('pages').close(); return; }
-  $('pagesNote').textContent = tray.length > 1 ? 'Put them in the order you play them.' : 'Is the piece longer? Add the other pages too, then read them as one song.'; $('readPages').textContent = tray.length > 1 ? `Read ${tray.length} pages` : 'Read this page';
+  const none = !tray.length; $('pages').classList.toggle('none', none); $('pagesTitle').textContent = none ? 'Add sheet music' : 'Your pages'; $('readPages').hidden = none;
+  $('pagesNote').textContent = none ? 'A long piece can have as many pages as you like.' : tray.length > 1 ? 'Put them in the order you play them.' : 'Is the piece longer? Add the other pages too, then read them as one song.'; $('readPages').textContent = tray.length > 1 ? `Read ${tray.length} pages` : 'Read this page';
   $('tray').replaceChildren(...tray.map((p, i) => {
     const li = make('li'), box = make('div', '', 'sheet'), acts = make('div', '', 'tools2'), b = (icon, name, go, off) => { const x = make('button', '', 'icon'); x.innerHTML = `<svg><use href="#${icon}"/></svg>`; x.setAttribute('aria-label', `${name} page ${i + 1}`); x.disabled = !!off; x.onclick = () => { go(); showTray(); }; return x; };
     if (p.url) { const im = make('img'); im.src = p.url; im.alt = `Page ${i + 1}`; im.style.transform = `rotate(${p.turn * 90}deg)${p.turn % 2 ? ' scale(.74)' : ''}`; im.onerror = () => { im.remove(); box.prepend(make('span', 'No preview')); }; box.append(im); } else box.append(make('span', p.file.name));
@@ -682,12 +682,13 @@ function showTray() {
     acts.append(b('i-back', 'Move earlier:', swap(i - 1), !i), ...(p.url ? [b('i-turn', 'Turn', () => { p.turn = (p.turn + 1) % 4; })] : []), b('i-bin', 'Remove', () => { drop(p); tray.splice(i, 1); }), b('i-back', 'Move later:', swap(i + 1), i === tray.length - 1)); acts.lastChild.classList.add('flip'); li.append(box, acts); return li;
   })); if (!$('pages').open) $('pages').showModal();
 }
-$('morePages').onclick = () => $('moreFiles').click(); $('camera').onclick = () => $('shot').click(); $('camera').hidden = !matchMedia('(pointer:coarse)').matches;
+$('morePages').onclick = () => $('moreFiles').click(); $('otherFile').onclick = () => $('file').click(); $('camera').onclick = () => $('shot').click(); $('camera').hidden = !matchMedia('(pointer:coarse)').matches;
 for (const id of ['moreFiles', 'shot']) $(id).onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; const n = tray.length; addPages(f); if (n) $('tray').lastElementChild?.scrollIntoView({ block: 'nearest' }); };
 $('readPages').onclick = () => { const p = [...tray]; $('pages').close(); addFiles(p.map((x) => x.file), p); };
 async function addFiles(files, pages) {
   if (!files.length || reading) return;
-  if (!pages && files.every(isPage) && (files.length > 1 || isPhoto(files[0]))) { if (!$('pages').open) emptyTray(); return addPages(files); }
+  if (!pages && files.every(isPage) && (files.length > 1 || isPhoto(files[0]) || ($('pages').open && tray.length))) { if (!$('pages').open) emptyTray(); return addPages(files); }
+  $('pages').close();
   if (!song) loadSong(SONGS[0]);
   const stop = reading = new AbortController(), pic = files.length > 1 || /\.(png|jpe?g|webp|heic|heif|gif|bmp|avif|pdf)$/i.test(files[0].name) || /^image/.test(files[0].type);
   setPlaying(false); $('songTitle').textContent = 'New song'; $('songBy').textContent = '';
@@ -701,7 +702,7 @@ async function addFiles(files, pages) {
       () => { nameIt(s); if (pic) setMode('demo'); begin(); }, { alt: pic ? 'Practice' : '', onalt: () => { nameIt(s); showIntro(); }, name: s.title });
   } catch (e) {
     if (stop.signal.aborted) return;
-    card('This file did not work', e.message || 'The file could not be read.', pages ? 'Back to the pages' : 'Choose another', pages ? () => { goHome(); setTimeout(showTray, 60); } : () => $('file').click(), { alt: 'Back to songs', onalt: goHome });
+    card('This file did not work', e.message || 'The file could not be read.', pages ? 'Back to the pages' : 'Choose another', () => { goHome(); setTimeout(showTray, 60); }, { alt: 'Back to songs', onalt: goHome });
   } finally { if (reading === stop) reading = null; }
 }
 function nameIt(s) { const v = $('name').value.trim(); if (v && v !== s.title) { s.title = v.slice(0, 80); $('songTitle').textContent = s.title; keep(); } }
@@ -828,7 +829,11 @@ requestAnimationFrame(frame);
 
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 if (window.top === window) {
-  navigator.serviceWorker?.register('sw.js').catch(() => { /* the app still works online */ });
+  const sw = navigator.serviceWorker, had = sw?.controller; let fresh = false;
+  sw?.register('sw.js').then((r) => document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); })).catch(() => { /* the app still works online */ });
+  // A new version arrived: show it at once, but never in the middle of a song or while pages are being added
+  const swap = () => { if (fresh && screen === 'home' && !reading && !tray.length && !document.querySelector('dialog[open]')) { fresh = false; location.reload(); } };
+  sw?.addEventListener('controllerchange', () => { if (had) { fresh = true; swap(); } }); setInterval(swap, 3000);
   let ask;
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); ask = e; $('install').hidden = false; });
   addEventListener('appinstalled', () => { $('install').hidden = true; });
