@@ -94,7 +94,7 @@ const outline = (k) => (paths[k] ??= new Path2D(OUTLINES[k]));
 const INK = { light: { paper: 'rgba(250,246,236,.94)', solid: '#faf6ec', ink: '#1b1a1e', line: '#8d8779', R: '#c2410c', L: '#1d5fbf', good: '#0f8a4a', bad: '#b3261e' }, dark: { paper: 'rgba(9,12,18,.72)', solid: '#0b0f16', ink: '#f2f0ea', line: '#7c8494', R: '#ffb54a', L: '#6fb8ff', good: '#62e39a', bad: '#ff8a7c' } };
 
 // state(note) says 'next', 'hit', 'past', 'off' (other hand) or ''.
-export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR, bleed = 0, rows = 2 }) { // rows: lines of labels, names and fingers
+export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR, bleed = 0, rows = 2, band = null }) { // rows: lines of labels, names and fingers
   const extra = rows ? 1.2 + 1.55 * (rows - 1) : -0.6, up = e.above + extra, dn = e.below + extra - 0.8, tall = 14 + up + dn;
   const c = INK[paper] || INK.light, sp = Math.max(3.6, Math.min(13, H / (tall + 1), W / 32)), y0 = Math.round((H - tall * sp) / 2 + up * sp), tops = [y0, y0 + 10 * sp];
   const pps = Math.max(80, Math.min(sp * 26, (2.5 * sp) / e.tight)), keyW = Math.abs(e.key) * sp, leftW = Math.round(sp * 4.6 + keyW), px = Math.round(Math.max(leftW + sp * 4, W * 0.26));
@@ -108,6 +108,7 @@ export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR
   // the line everything waits at
   g.save(); const grad = g.createLinearGradient(px - sp * 2.4, 0, px + sp * 2.4, 0); grad.addColorStop(0, 'transparent'); grad.addColorStop(0.5, glowR); grad.addColorStop(1, 'transparent');
   g.globalAlpha = paper === 'dark' ? 0.3 : 0.24; g.fillStyle = grad; g.fillRect(px - sp * 2.4, pt, sp * 4.8, pb - pt); g.restore();
+  if (band) { const a = Math.max(leftW, X(band[0]) - sp * 1.5), b = X(band[1]) - sp * 1.5; if (b > a) { g.save(); g.globalAlpha = 0.2; g.fillStyle = glowR; g.fillRect(a, pt, b - a, pb - pt); g.restore(); } }
   const hw = 1.3 * sp, spots = [];
   const beams = new Set();
   const colorOf = (h) => { const s = state(h.n); return s === 'hit' || (s === 'past' && !h.tiedFrom) ? c.good : s === 'miss' ? c.bad : s === 'next' ? c[h.n.hand] : c.ink; };
@@ -173,5 +174,5 @@ export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR
   g.fillStyle = c.ink; g.fillRect(0, y0, 2.5, bottom - y0 + 1);
   glyph('E050', sp * 0.9, tops[0] + 3 * sp, c.ink); glyph('E062', sp * 0.9, tops[1] + sp, c.ink);
   for (let i = 0; i < Math.abs(e.key); i++) { const o = (e.key > 0 ? [0, 3, -1, 2, 5, 1, 4] : [4, 1, 5, 2, 6, 3, 7])[i]; for (const s of [0, 1]) glyph(e.key > 0 ? 'E262' : 'E260', sp * (4.1 + i), tops[s] + ((o + s * 2) * sp) / 2, c.ink); }
-  return { ink, px, spots, sp };
+  return { ink, pps, px, spots, sp };
 }

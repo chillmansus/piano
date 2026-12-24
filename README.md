@@ -7,12 +7,14 @@ and waits until you play the right note.
 
 ## What it does
 - **Two views:** falling notes, or a grand staff that moves sideways.
-- **Add sheet music:** a photo, scan, PDF, MusicXML or MIDI file becomes a song you can play. Reading pictures is
+- **Add sheet music:** photos, scans, PDF, MusicXML or MIDI files become a song you can play. Long pieces can be put
+  together from many photos. Reading pictures is
   not perfect, so listen once and compare. Opening a PDF needs the internet.
 - **Song notes:** key, time, style, and the techniques in the song with the bars they are in.
 - **Finger numbers:** a suggested finger for every note, or the ones printed in a MusicXML file.
 - **Step by step or in time:** the song waits for you, or keeps going with a metronome and scores your timing.
 - **Path and diary:** 34 songs and exercises from easy to hard, stars, daily minutes and the bars that need work.
+- **Chords:** tap any part of the music to see and hear its chord.
 - **Technique exercises:** legato, slurs, staccato, trills, slides and more.
 - **Piano only:** voices, claps and bumps are turned down, and the app follows a piano that is slightly out of tune.
 - **Themes:** 100 backgrounds and 100 note styles. They follow the date by themselves, or you pick your own.

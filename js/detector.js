@@ -59,6 +59,8 @@ function hannLobe(d) {
 }
 
 const LOBE = Float32Array.from({ length: 13 }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * (i + 1)) / 14));
+export const RISE = { again: 0.6, fresh: 0.4, own: 0.44, weak: 0.56 };
+const OVER = [[12, [2, 4, 6, 8]], [19, [3, 6]], [24, [4, 8]], [28, [5]], [31, [6]], [34, [7]], [36, [8]]]; // notes above, and which overtones they share
 export const LIMIT = { any: 0.6, want: 0.65, talk: 0.3 };
 
 export class PianoDetector {
@@ -135,6 +137,22 @@ export class PianoDetector {
     return false;
   }
 
+  // Rattling speakers, overloaded microphones, echo and fans make notes seem to appear that nobody played.
+  // A struck key starts from (almost) nothing; those creep in while the chord is already sounding. A phantom
+  // below the chord also has nothing of its own: all its overtones belong to the higher notes.
+  phantom(n, cur, t, max) {
+    if (!this.pianoOnly) return false;
+    const want = this.expected?.has(LOW + n) ? 0.25 : 0;
+    if (this.held[n]) return this.before > RISE.again + want; // the same key again
+    const ups = OVER.filter(([d]) => n + d < NOTES && cur[n + d] > max * 0.25), under = [12, 19, 24, 28].some((d) => n >= d && this.held[n - d]);
+    if ((ups.length || under) && this.before > RISE.fresh + want) return true;
+    if (!ups.length) return false;
+    const f0 = midiToFreq(LOW + n, this.a4), hz = this.sampleRate / this.size, own = [], shared = [];
+    for (let h = 1; h <= 8; h++) { const c = Math.round((f0 * h) / hz); let v = 0; for (let k = Math.max(1, c - 1); k <= Math.min(this.bins - 1, c + 1); k++) v = Math.max(v, this.mag[k]); (ups.some(([, l]) => l.includes(h)) ? shared : own).push(Math.sqrt(v)); }
+    const mean = (l) => l.reduce((a, v) => a + v, 0) / l.length, u = mean(own) / (mean(shared) + 1e-9);
+    return u < RISE.own - want || (cur[n] < max * 0.45 && u < RISE.weak - want);
+  }
+
   accept(samples, midi, t) {
     this.sure = true; if (!this.pianoOnly) return true;
     // While somebody talks, sounds get turned down all the time. Be stricter then, except for the notes the song wants.
@@ -168,15 +186,17 @@ export class PianoDetector {
     }
     const top = Math.max(...parts.map((p) => p.top)); let W = 0, wobble = 0, cents = 0, before = 0, off = 0;
     for (const p of parts) { if (p.top < top * 0.08) continue; const w = Math.sqrt(p.top); W += w; wobble += w * p.wobble; cents += w * Math.min(200, Math.abs(p.off)); off += w * p.off; before += w * p.before; }
-    if (midi > 47 && midi < 85 && wobble / W < 0.03 && before / W < 0.4 && Math.abs(off / W) < 60 && this.refused.length < 3) this.learnTuning(off / W);
+    if (midi > 47 && midi < 85 && wobble / W < 0.03 && before / W < 0.4 && Math.abs(off / W) < 60) this.learnTuning(off / W, midi);
     const low = midi < 45 ? 0.4 : 1; // deep strings beat against each other and are read less exactly
+    this.before = before / W; // how loud it already was 130 ms ago
     return low * (wobble / W / 0.13 + Math.max(0, cents / W - 8) / 45) + Math.max(0, before / W - 0.35) * 0.7;
   }
 
   // Many pianos sit a little flat or sharp. Steady notes show by how much, and the templates follow.
-  learnTuning(cents) {
-    this.tuned.push(cents); if (this.tuned.length > 9) this.tuned.shift(); if (this.tuned.length < 5) return;
-    const s = [...this.tuned].sort((a, b) => a - b), mid = s[s.length >> 1], spread = s.map((v) => Math.abs(v - mid)).sort((a, b) => a - b)[s.length >> 1];
+  learnTuning(cents, midi) {
+    if (this.tuned.at(-1)?.midi === midi) this.tuned.pop(); // the same sound seen again a moment later
+    this.tuned.push({ cents, midi }); if (this.tuned.length > 9) this.tuned.shift(); if (this.tuned.length < 5) return;
+    const s = this.tuned.map((v) => v.cents).sort((a, b) => a - b), mid = s[s.length >> 1], spread = s.map((v) => Math.abs(v - mid)).sort((a, b) => a - b)[s.length >> 1];
     if (Math.abs(mid) < 6 || spread > 7) return;
     const next = this.a4 * 2 ** (mid / 1200); if (Math.abs(1200 * Math.log2(next / this.base)) < 55) this.retune = next;
     this.tuned = [];
@@ -190,7 +210,8 @@ export class PianoDetector {
     let e = 0;
     const tail = this.size >> 2;
     for (let i = this.size - tail; i < this.size; i++) e += samples[i] * samples[i];
-    const level = Math.sqrt(e / tail);
+    const level = Math.sqrt(e / tail); let flat = 0; for (let i = this.size - tail; i < this.size; i++) if (Math.abs(samples[i]) > 0.98) flat++; // the microphone is at its limit
+    this.tooLoud = flat > 5;
 
     this.fft.magnitude(samples, this.win, mag);
     for (let k = 0; k < bins; k++) v[k] = Math.sqrt(mag[k]);
@@ -245,7 +266,7 @@ export class PianoDetector {
       for (const h of this.hist) if (h.t > settled && h.act[n] < low) low = h.act[n];
       const strong = a > absMin && a > max * relMin;
       const rise = a - low;
-      if (strong && rise > absMin * 0.6 && rise > a * 0.3 && t > settled && !this.ghost(n, cur, t) && this.accept(samples, LOW + n, t)) {
+      if (strong && rise > absMin * 0.6 && rise > a * 0.3 && t > settled && !this.ghost(n, cur, t) && this.accept(samples, LOW + n, t) && !this.phantom(n, cur, t, max)) {
         this.lastOn[n] = t;
         this.held[n] = 1;
         this.peak[n] = a;

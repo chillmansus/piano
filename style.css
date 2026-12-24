@@ -71,6 +71,15 @@ input[role=switch]:checked{background:var(--accent)}input[role=switch]:checked::
 .facts{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;margin:0}.facts dt{color:var(--dim)}.facts dd{margin:0}
 h3{margin:8px 0 0;font:600 20px/1.3 var(--title)}#techs{display:grid;gap:22px}#techs b{font-size:17px}#techs i{font-style:normal;color:var(--dim)}#techs p{margin:3px 0 0}#techs .where{color:var(--dim);font-size:14px}#techs .acts{margin-top:9px}#techs .acts button{flex:0 1 auto;min-height:42px;padding:6px 14px;font-size:15px}
 
+/* Chord box and the tray of pages */
+#chord{position:fixed;z-index:2;right:calc(10px + var(--sr));top:calc(80px + var(--st));width:154px;border-radius:14px;background:rgba(13,16,23,.88);box-shadow:0 8px 26px rgba(0,0,0,.35)}.home #chord{display:none}
+#chordPlay{display:grid;width:100%;text-align:left;background:transparent;border-radius:14px;padding:8px 11px 11px;line-height:1.25}#chordTop{font-size:12.5px;color:var(--dim);padding-right:26px}#chordName{font:600 27px/1.15 var(--title);color:var(--accent);padding-right:20px;white-space:nowrap}#chordNotes{font-size:15px;font-weight:600;white-space:pre}#chordKeys{width:132px;height:44px;margin-top:7px;border-radius:4px}
+#chordClose{position:absolute;right:0;top:0;width:40px;height:40px;min-height:40px}#chordClose svg{width:17px;height:17px}
+#pages>p{padding:2px 20px 8px}#tray{list-style:none;margin:0;padding:6px 20px 16px;flex:1;min-height:0;overflow-y:auto;display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:max-content;gap:14px}
+.sheet{position:relative;aspect-ratio:3/4;border-radius:12px;overflow:hidden;background:#f1efe8;color:#33343a;display:grid;place-items:center;font-size:14px;text-align:center;overflow-wrap:anywhere}.sheet img{width:100%;height:100%;object-fit:contain}.sheet i{position:absolute;left:8px;top:8px;min-width:28px;height:28px;border-radius:14px;background:#14171f;color:#fff;display:grid;place-items:center;font:700 15px/1 system-ui}.sheet span{padding:36px 10px 10px}
+.tools2{display:flex;justify-content:space-between;margin-top:4px}.tools2 .icon{width:40px}.tools2 .icon:disabled{opacity:.25}.flip svg{transform:scaleX(-1)}
+#pages .acts button{display:flex;align-items:center;justify-content:center;gap:8px}#readPages{min-height:50px}
+
 /* Today, path and diary */
 #today{display:grid;grid-template-columns:minmax(290px,1fr) 1.6fr;gap:12px;margin-top:12px}
 #diaryOpen{display:flex;align-items:center;gap:18px;text-align:left;padding:14px 20px;border-radius:16px;background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}#diaryOpen b,#diaryOpen .txt small{display:block}#diaryOpen b{font-size:17px}
@@ -99,12 +108,12 @@ dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:tran
   #top{grid-template-columns:1fr auto;row-gap:2px;padding-bottom:14px}.transport{grid-row:2;grid-column:1/-1;justify-content:center;gap:10px}
   .wrap{padding-inline:16px}.starts,#today{grid-template-columns:minmax(0,1fr)}#plan{grid-auto-flow:row}#shelf{max-width:none}.songs{grid-template-columns:1fr}
   dialog{width:100%;height:auto;max-height:min(66dvh,620px);margin:auto 0 0;padding-right:0;border-radius:22px 22px 0 0}#settings{max-height:86dvh}
-  #card{top:46%}#hint{top:calc(130px + var(--st))}
+  #card{top:46%}#hint{top:calc(130px + var(--st))}#chord{top:calc(126px + var(--st))}.chording #hint{left:10px;transform:none;max-width:calc(100% - 184px);white-space:normal;text-align:left;font-size:14px;line-height:1.2}#pages{height:86dvh;max-height:86dvh}
 }
 @media (max-height:480px){
   #top{padding-top:calc(2px + var(--st));padding-bottom:8px}.icon.go{width:44px;height:44px}#title span{display:none}#title b{font-size:16px}
   #card{top:50%;padding:14px 18px;width:min(620px,calc(100% - 28px))}#card h1{font-size:21px}#card p{margin:3px 0 10px;font-size:15px}#options{grid-template-columns:1fr 1fr;gap:8px 12px;margin-bottom:12px}#options .row{grid-column:auto}.acts button{min-height:44px}
-  #hint{top:calc(56px + var(--st));min-height:28px;padding:3px 12px;font-size:13px}.quiet #hint{top:calc(8px + var(--st))}#heard{top:52px}.staff #hint,.staff.quiet #hint{left:calc(6px + var(--sl));transform:none;top:auto;bottom:calc(var(--keys,90px) + 5px);max-width:calc(26% - var(--sl)*.26 - 34px);min-height:26px;padding:3px 10px;font-size:12.5px;line-height:1.2;white-space:normal;text-align:left}.staff #hint::before{display:none}.wrap{padding-top:calc(14px + var(--st))}.mast{margin-bottom:14px}.mast h1{font-size:42px}#home h2{margin-top:20px}
+  #hint{top:calc(56px + var(--st));min-height:28px;padding:3px 12px;font-size:13px}.quiet #hint{top:calc(8px + var(--st))}#heard{top:52px}.staff #hint,.staff.quiet #hint{left:calc(6px + var(--sl));transform:none;top:auto;bottom:calc(var(--keys,90px) + 5px);max-width:calc(26% - var(--sl)*.26 - 34px);min-height:26px;padding:3px 10px;font-size:12.5px;line-height:1.2;white-space:normal;text-align:left}.staff #hint::before{display:none}#chord{top:calc(8px + var(--st));width:140px}body:not(.quiet) #chord{top:calc(58px + var(--st))}#chordPlay{padding:5px 8px 8px}#chordName{font-size:23px}#chordKeys{width:124px;height:41px;margin-top:4px}#pages{width:min(520px,75%)}#tray{grid-template-columns:repeat(3,1fr);padding-block:4px 8px}#pages .foot{grid-template-columns:2fr 1fr;padding-block:6px calc(8px + var(--sb))}#pages .acts button,#readPages{min-height:44px;padding:6px 8px;font-size:14px}#pages>p{padding-bottom:2px}.wrap{padding-top:calc(14px + var(--st))}.mast{margin-bottom:14px}.mast h1{font-size:42px}#home h2{margin-top:20px}
   dialog{width:min(400px,60%)}.head{padding-block:6px 2px}
 }
 @media (max-width:700px),(max-height:480px){#themes{overflow-y:auto}#themes>*{flex:none}#themes .head{position:sticky;top:0;z-index:1;background:#141821}#themes .foot{order:1;border:0;padding-block:4px 10px}#groups{order:2}#grid{order:3;flex:none;overflow:visible;padding-bottom:calc(16px + var(--sb))}}

@@ -1,6 +1,7 @@
 import { PianoDetector } from './detector.js';
 import { SONGS } from './songs.js';
-import { openFiles } from './import.js';
+import { openFiles, openPages, isPage, isPhoto, inOrder } from './import.js';
+import { findChords, symbol, said as chordWords, write, hold } from './chords.js';
 import { BACKGROUNDS } from './scenes.js';
 import { SKINS } from './skins.js';
 import { createGfx } from './gfx.js';
@@ -19,7 +20,7 @@ const GOOD = '#7fe3a2', NEARLY = '#ffd27a', BAD = '#ff7a6b', WHITE = '#f6f4ee', 
 
 // ---------- Settings, kept between visits ----------
 const cfg = { v: 2, input: 'mic', device: '', sens: 50, a4: 440, names: 'en', lenient: true, full: false, speed: 80, hand: 'LR', mode: 'practice', view: 'fall', paper: 'light',
-  only: true, hints: true, tuned: 0, auto: true, bg: 'silent-night', skin: 'glass', dim: 85, moving: !matchMedia('(prefers-reduced-motion:reduce)').matches, burst: true, best: {}, fingers: true, click: true, lag: { mic: 90, midi: 10, none: 0 }, shelf: 'path' };
+  only: true, hints: true, tuned: 0, auto: true, bg: 'silent-night', skin: 'glass', dim: 85, moving: !matchMedia('(prefers-reduced-motion:reduce)').matches, burst: true, best: {}, fingers: true, click: true, chord: false, lag: { mic: 90, midi: 10, none: 0 }, shelf: 'path' };
 try {
   const old = JSON.parse(localStorage.getItem('piano') || '{}');
   if (!old.v) { delete old.names; delete old.song; if (old.mode === 'free') delete old.mode; } // saved by the first version
@@ -64,11 +65,12 @@ const wrongLog = [];
 const LEAD = 1.5;
 let judge = null, runSpeed = 100, clickTo = -Infinity, counting = false, said = null; // playing in time
 let hitAt = 0, byEar = false, slips = new Set(), lastNote = 0, unsaved = 0; // for the diary
+let chords = null, spot = null, tapAt = null, pxps = 0, linePx = 0, chordShown = ''; // the chord box
 const tags = []; // short words next to a key, such as Late
 let diary; { let old = {}; try { old = JSON.parse(localStorage.getItem('piano-diary') || '{}'); } catch { /* start a new one */ } diary = createDiary(old, (log) => { try { localStorage.setItem('piano-diary', JSON.stringify(log)); } catch { /* private browsing */ } }); }
 
 // ---------- Sound ----------
-let ac, analyser, stream, detector, buf, micTimer, muteMicUntil = 0, level = 0, inputError = '', micPending = false;
+let loudAt = 0, ac, analyser, stream, detector, buf, micTimer, muteMicUntil = 0, level = 0, inputError = '', micPending = false;
 const audio = () => {
   if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); route(); }
   if (ac.state !== 'running') ac.resume().catch(() => {}); return ac;
@@ -154,7 +156,7 @@ function listen() {
     level = Math.max(r.level, level * 0.85);
     // Ignore the microphone while the app itself is making sound.
     if (now < muteMicUntil || mode === 'demo' || screen === 'home') { micActive = []; continue; }
-    micActive = r.active;
+    micActive = r.active; if (detector.tooLoud && now > loudAt) { loudAt = now + 25000; said = { text: 'Too loud for the microphone: move the phone away', until: now + 4500 }; }
     for (const o of r.onsets) noteOn(o.midi, 'mic', o.sure, now - late * 20);
     if (detector.a4 !== detector.base && Math.abs(detector.a4 - cfg.tuned) > 0.2) { cfg.tuned = detector.a4; save(); }
   }
@@ -270,7 +272,7 @@ const bar1 = () => { const b = score().bars; return Math.max(1.2, b[1] - b[0] ||
 const lead = () => (mode === 'time' ? bar1() : LEAD), top0 = () => (loop ? loop.a - (mode === 'time' ? bar1() : 0.8) : -lead()); // where a run starts
 function newJudge(from) { return createJudge(song.notes.filter((n) => cfg.hand.includes(n.hand) && !n.free && n.t >= (loop ? loop.a - 0.02 : from - 0.02) && (!loop || n.t < loop.b)), { lag: cfg.lag[cfg.input] ?? 0, lenient: cfg.lenient, ear: cfg.input === 'mic' }); }
 function loadSong(s) {
-  song = s; sheet = null; slips = new Set(); if (!s.notes[0].f) addFingers(s); notesOf = null; tip = null; song.len = Math.max(...song.notes.map((n) => n.t + n.d)); loop = null; wrong = 0;
+  song = s; sheet = null; chords = null; spot = null; chordShown = ''; slips = new Set(); if (!s.notes[0].f) addFingers(s); notesOf = null; tip = null; song.len = Math.max(...song.notes.map((n) => n.t + n.d)); loop = null; wrong = 0;
   $('songTitle').textContent = song.title; $('songBy').textContent = song.by || '';
   buildSteps(); seek(-LEAD); showLoop();
 }
@@ -436,7 +438,7 @@ function badge(f, x, y, r) { // finger number in a small disc
 }
 const seedOf = (n) => ((n.midi * 7.31 + n.t * 3.17) % 1 + 1) % 1;
 function drawFalling(t, wait, atLine, out, labels) {
-  const pps = Math.max(60, (lineY - (previewing() ? 0 : topH)) / 3.2);
+  const pps = pxps = Math.max(60, (lineY - (previewing() ? 0 : topH)) / 3.2);
   let i = 0, j = song.notes.length; while (i < j) { const m = (i + j) >> 1; if (song.notes[m].t < t - 12) i = m + 1; else j = m; } // skip what is long gone
   for (; i < song.notes.length; i++) {
     const n = song.notes[i], bot = lineY - (n.t - t) * pps; if (bot < -30) break;
@@ -498,13 +500,17 @@ function draw(now, dt) {
   }
   if (home) return;
   if (staff) {
-    const goal = low.matches && !document.body.classList.contains('quiet') ? headH : topH; staffTop += (goal - staffTop) * Math.min(1, dt * 9); if (Math.abs(goal - staffTop) < 0.5) staffTop = goal;
+    const goal = low.matches && !document.body.classList.contains('quiet') ? headH : topH + (cfg.chord && W < 700 && mode !== 'free' ? Math.min(90, (lineY - topH) * 0.17) : 0); staffTop += (goal - staffTop) * Math.min(1, dt * 9); if (Math.abs(goal - staffTop) < 0.5) staffTop = goal;
     score(); g.save(); g.beginPath(); g.rect(0, 0, W, lineY); g.clip(); g.translate(inset.l, staffTop);
-    ({ spots, ink: inkBox } = drawStaff(g, sheet, { W: W - inset.l, H: lineY - staffTop, bleed: inset.l, rows: (cfg.names !== 'off') + cfg.fingers, songT, paper: cfg.paper, glowR: C.R, state: (n) => (!cfg.hand.includes(n.hand) ? 'off' : judge?.of.has(n) ? ((s) => (s === 'missed' ? 'miss' : s === 'unsure' ? 'past' : s ? 'hit' : Math.abs(n.t - songT) < 0.12 ? 'next' : ''))(judge.of.get(n).state) : wait ? (n.t < wait.t - 0.04 ? 'past' : Math.abs(n.t - wait.t) < 0.04 ? (hits.has(n.midi) ? 'hit' : 'next') : '') : mode === 'demo' ? (n.t + n.d <= songT ? 'past' : n.t <= songT ? 'next' : '') : 'past'),
+    const dock = dockW();
+    if (dock) { g.save(); g.beginPath(); g.rect(-inset.l, -staffTop, W - dock, H); g.clip(); }
+    ({ spots, ink: inkBox, pps: pxps, px: linePx } = drawStaff(g, sheet, { W: W - inset.l - dock, band: spot && [spot.t0, spot.t1], H: lineY - staffTop, bleed: inset.l, rows: (cfg.names !== 'off') + cfg.fingers, songT, paper: cfg.paper, glowR: C.R, state: (n) => (!cfg.hand.includes(n.hand) ? 'off' : judge?.of.has(n) ? ((s) => (s === 'missed' ? 'miss' : s === 'unsure' ? 'past' : s ? 'hit' : Math.abs(n.t - songT) < 0.12 ? 'next' : ''))(judge.of.get(n).state) : wait ? (n.t < wait.t - 0.04 ? 'past' : Math.abs(n.t - wait.t) < 0.04 ? (hits.has(n.midi) ? 'hit' : 'next') : '') : mode === 'demo' ? (n.t + n.d <= songT ? 'past' : n.t <= songT ? 'next' : '') : 'past'),
       finger: (heads) => (cfg.fingers ? heads.filter((h) => !h.tiedFrom && h.n.f).map((h) => h.n.f).join(' ') : ''), name: (heads) => (cfg.names === 'off' ? '' : heads.map((h) => nameOf(h.n.midi)).join(' ')) }));
+    if (dock) g.restore();
     g.restore();
   } else {
     g.save(); g.beginPath(); g.rect(0, 0, W, lineY); g.clip();
+    if (spot && !pv && mode !== 'free') { const a = lineY - (spot.t1 - songT) * pxps, b = lineY - (spot.t0 - songT) * pxps; g.globalAlpha = 0.16; g.fillStyle = C.R; g.fillRect(0, a, W, b - a); g.globalAlpha = 1; }
     for (const [m, k] of keys) if (m % 12 === 0) { g.fillStyle = 'rgba(255,255,255,.13)'; g.fillRect(Math.round(k.x), 0, 1, lineY); }
     for (const [text, x, y, w, num] of labels) if (num) badge(text, x, y, w); else label(text, x, y, w, '#fff', 16, SHADE);
     g.restore();
@@ -527,7 +533,7 @@ function frame(now) {
       $('heard').className = '';
       const cur = [...new Set([...micActive, ...down])].sort((a, b) => a - b).map((m) => nameOf(m, true) + (Math.floor(m / 12) - 1)).join('  ');
       if (cur && cur !== heardText) $('heard').textContent = heardText = cur;
-    } else { const f = Math.max(0, Math.min(1, songT / song.len)); $('fill').style.width = `${f * 100}%`; $('bar').setAttribute('aria-valuenow', Math.round(f * 100)); showTip(); const c = countText(); if (c !== heardText) $('heard').textContent = heardText = c; $('heard').className = 'count'; }
+    } else { const f = Math.max(0, Math.min(1, songT / song.len)); $('fill').style.width = `${f * 100}%`; $('bar').setAttribute('aria-valuenow', Math.round(f * 100)); showTip(); showChord(); const c = countText(); if (c !== heardText) $('heard').textContent = heardText = c; $('heard').className = 'count'; }
   }
 }
 
@@ -621,7 +627,7 @@ function showTip() {
 function openNotes() {
   setPlaying(false); const r = lookUp(), about = ABOUT[song.id], el = (tag, text, cls) => { const x = document.createElement(tag); x.textContent = text; if (cls) x.className = cls; return x; };
   $('aboutTitle').textContent = song.title; $('aboutText').textContent = song.lesson ? `${song.what} ${song.how}` : about ? `${about[1]} ${about[2]}` : 'The app studied the notes of this song to find what to practise.';
-  const facts = [['Style', about?.[0] || (r.waltz ? 'Waltz feel' : '')], ['Key', `${r.key}, ${r.signs}`], ['Time', r.time], ['Length', `${r.bars} bars`], ['Busiest bar', song.lesson ? '' : `${r.hard + 1}`]];
+  const facts = [['Style', about?.[0] || (r.waltz ? 'Waltz feel' : '')], ['Key', `${r.key}, ${r.signs}`], ['Time', r.time], ['Chords', [...new Set(chordList().filter((c) => !c.empty).map((c) => write(c.names[0], langOf()) + c.sign))].slice(0, 10).join('  ')], ['Length', `${r.bars} bars`], ['Busiest bar', song.lesson ? '' : `${r.hard + 1}`]];
   $('facts').replaceChildren(...facts.filter((f) => f[1]).flatMap(([a, b]) => [el('dt', a), el('dd', b)]));
   const list = song.lesson ? [] : r.list; $('techHead').hidden = !list.length;
   $('techs').replaceChildren(...list.map((f) => {
@@ -637,25 +643,65 @@ function openNotes() {
 }
 $('notes').onclick = openNotes; $('hint').onclick = openNotes;
 
+// ---------- The chord under the music ----------
+const chordList = () => (chords ??= findChords(song.notes, score().bars, sheet.per, sheet.key)), langOf = () => (cfg.names === 'vi' ? 'vi' : 'en');
+const chordAt = (t) => { const l = chordList(); return l.find((c) => t < c.t1 - 0.01) || l.at(-1); };
+const dockW = () => (cfg.chord && low.matches && cfg.view === 'staff' ? 148 + inset.r : 0); // on a phone held sideways the sheet makes room
+function showChord() {
+  const on = cfg.chord && screen === 'player' && mode !== 'free' && $('card').hidden; if (spot && Math.abs(songT - spot.at) > 0.06) spot = null; // the song moved on: follow it
+  const c = on ? spot?.c || chordAt(Math.max(0, mode === 'practice' && steps[stepIdx] && playing ? Math.max(songT, steps[stepIdx].t - 0.02) : songT)) : null, id = c ? `${c.t0}${cfg.names}${low.matches}${C.R}` : ''; if (id === chordShown) return; chordShown = id; $('chord').hidden = !c; document.body.classList.toggle('chording', !!c); if (!c) return;
+  const lang = langOf(); $('chordTop').textContent = c.empty ? `Bar ${c.bar + 1}` : `Bar ${c.bar + 1}, ${c.sure ? 'chord' : 'fits with'}`; $('chordName').textContent = c.empty ? 'Rest' : symbol(c, lang); $('chordNotes').textContent = c.empty ? '' : c.names.map((n) => write(n, lang)).join('  '); $('chordPlay').title = c.empty ? '' : chordWords(c, lang); chordKeys(c);
+}
+function chordKeys(c) { // a small keyboard with the chord on it, right-hand fingers
+  const k = $('chordKeys'), x = k.getContext('2d'), w = 132, h = 44, from = c.midis[0] % 12 < 5 ? 48 : 53, whites = []; k.hidden = c.empty; k.width = w * 2; k.height = h * 2; x.setTransform(2, 0, 0, 2, 0, 0); for (let m = from; whites.length < 11; m++) if (!isBlack(m)) whites.push(m);
+  const kw = w / 11, f = hold(c, 'R'), lit = new Map(c.midis.map((m, i) => [m, f[i]])), num = (m, cx, y) => { x.fillStyle = light(rgb(C.R)) > 0.45 ? '#15120c' : '#fff'; x.font = `800 10px ${FONT}`; x.textAlign = 'center'; x.fillText(lit.get(m), cx, y); };
+  whites.forEach((m, i) => { x.fillStyle = lit.has(m) ? C.R : '#f3f0e8'; x.fillRect(i * kw + 0.5, 0, kw - 1, h); if (lit.has(m)) num(m, i * kw + kw / 2, h - 5); });
+  whites.forEach((m, i) => { if (!isBlack(m + 1) || i === 10) return; const X = (i + 1) * kw - 4.500; x.fillStyle = '#0d0e12'; x.fillRect(X, 0, 9, 27); if (lit.has(m + 1)) { x.fillStyle = C.R; x.fillRect(X + 1, 0, 7, 26); num(m + 1, X + 4.500, 22); } });
+}
+function tapMusic(x, y) { // which part of the music was touched
+  const t = cfg.view === 'staff' ? songT + (x - inset.l - linePx) / pxps : songT + (lineY - y) / pxps; if (!pxps || t < -0.4 || t > song.len + 0.5) return;
+  const c = chordAt(Math.max(0, t + (cfg.view === 'staff' ? 0.06 : 0))); spot = { c, t0: c.t0, t1: c.t1, at: songT }; chordShown = ''; if (!cfg.chord) { cfg.chord = true; save(); }
+}
+$('chordClose').onclick = () => { cfg.chord = false; spot = null; save(); };
+$('chordPlay').onclick = () => { const c = spot?.c || chordAt(Math.max(0, songT)); if (c.empty) return; muteMicUntil = performance.now() + 1700; c.midis.forEach((m) => { tone(m + 12, 1.1, 0.13); }); };
+
 // ---------- Adding songs ----------
 let reading = null;
 $('import').onclick = () => $('file').click();
-async function addFiles(files) {
+// Pages wait in a tray, so a long piece can be put together from many photos
+let tray = [];
+const drop = (p) => p.url && URL.revokeObjectURL(p.url), emptyTray = () => { tray.forEach(drop); tray = []; };
+function addPages(files) { for (const file of inOrder(files).filter(isPage)) tray.push({ file, turn: 0, url: isPhoto(file) ? URL.createObjectURL(file) : '' }); showTray(); }
+function showTray() {
+  if (!tray.length) { $('pages').close(); return; }
+  $('pagesNote').textContent = tray.length > 1 ? 'Put them in the order you play them.' : 'Is the piece longer? Add the other pages too, then read them as one song.'; $('readPages').textContent = tray.length > 1 ? `Read ${tray.length} pages` : 'Read this page';
+  $('tray').replaceChildren(...tray.map((p, i) => {
+    const li = make('li'), box = make('div', '', 'sheet'), acts = make('div', '', 'tools2'), b = (icon, name, go, off) => { const x = make('button', '', 'icon'); x.innerHTML = `<svg><use href="#${icon}"/></svg>`; x.setAttribute('aria-label', `${name} page ${i + 1}`); x.disabled = !!off; x.onclick = () => { go(); showTray(); }; return x; };
+    if (p.url) { const im = make('img'); im.src = p.url; im.alt = `Page ${i + 1}`; im.style.transform = `rotate(${p.turn * 90}deg)${p.turn % 2 ? ' scale(.74)' : ''}`; im.onerror = () => { im.remove(); box.prepend(make('span', 'No preview')); }; box.append(im); } else box.append(make('span', p.file.name));
+    box.append(make('i', String(i + 1))); const swap = (j) => () => { [tray[i], tray[j]] = [tray[j], tray[i]]; };
+    acts.append(b('i-back', 'Move earlier:', swap(i - 1), !i), ...(p.url ? [b('i-turn', 'Turn', () => { p.turn = (p.turn + 1) % 4; })] : []), b('i-bin', 'Remove', () => { drop(p); tray.splice(i, 1); }), b('i-back', 'Move later:', swap(i + 1), i === tray.length - 1)); acts.lastChild.classList.add('flip'); li.append(box, acts); return li;
+  })); if (!$('pages').open) $('pages').showModal();
+}
+$('morePages').onclick = () => $('moreFiles').click(); $('camera').onclick = () => $('shot').click(); $('camera').hidden = !matchMedia('(pointer:coarse)').matches;
+for (const id of ['moreFiles', 'shot']) $(id).onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; const n = tray.length; addPages(f); if (n) $('tray').lastElementChild?.scrollIntoView({ block: 'nearest' }); };
+$('readPages').onclick = () => { const p = [...tray]; $('pages').close(); addFiles(p.map((x) => x.file), p); };
+async function addFiles(files, pages) {
   if (!files.length || reading) return;
+  if (!pages && files.every(isPage) && (files.length > 1 || isPhoto(files[0]))) { if (!$('pages').open) emptyTray(); return addPages(files); }
   if (!song) loadSong(SONGS[0]);
   const stop = reading = new AbortController(), pic = files.length > 1 || /\.(png|jpe?g|webp|heic|heif|gif|bmp|avif|pdf)$/i.test(files[0].name) || /^image/.test(files[0].type);
   setPlaying(false); $('songTitle').textContent = 'New song'; $('songBy').textContent = '';
   card('Reading your music', 'Opening the file', '', null, { alt: 'Cancel', onalt: goHome, work: true }); $('work').firstElementChild.style.width = '4%';
   try {
-    const s = await openFiles(files, (text, part) => { if (stop.signal.aborted) return; $('cardText').textContent = text; $('work').firstElementChild.style.width = `${Math.round(part * 100)}%`; }, stop.signal);
+    const s = await (pages ? (go, stop) => openPages(pages, go, stop) : (go, stop) => openFiles(files, go, stop))((text, part) => { if (stop.signal.aborted) return; $('cardText').textContent = text; $('work').firstElementChild.style.width = `${Math.round(part * 100)}%`; }, stop.signal);
     if (stop.signal.aborted) return;
-    s.id = `m${Date.now().toString(36)}`; s.mine = true; mine.unshift(s); const kept = keep(); loadSong(s); setMode('practice'); enter();
+    s.id = `m${Date.now().toString(36)}`; s.mine = true; emptyTray(); const { empty = [], read = 1 } = s; mine.unshift(s); const kept = keep(); loadSong(s); setMode('practice'); enter();
     const bars = s.measures || s.bars?.length, odd = s.odd ? ` ${s.odd} ${s.odd === 1 ? 'bar does' : 'bars do'} not add up, so check ${s.odd === 1 ? 'it' : 'them'} first.` : '';
-    card(pic ? 'Your sheet is ready' : 'Your song is ready', `${s.notes.length} notes${bars ? ` in ${bars} bars` : ''}.${odd}${pic ? ' Reading a picture is not perfect. Listen once and compare it with your sheet.' : ''}${kept ? '' : ' There is no space left on this device, so the song will be gone when you close the app.'}`, pic ? 'Listen first' : 'Start',
+    card(pic ? 'Your sheet is ready' : 'Your song is ready', `${s.notes.length} notes${bars ? ` in ${bars} bars` : ''}${read > 1 ? ` from ${read} pages` : ''}.${empty.length ? ` No music was found on page ${empty.join(', ')}, so check that photo.` : ''}${odd}${pic ? ' Reading a picture is not perfect. Listen once and compare it with your sheet.' : ''}${kept ? '' : ' There is no space left on this device, so the song will be gone when you close the app.'}`, pic ? 'Listen first' : 'Start',
       () => { nameIt(s); if (pic) setMode('demo'); begin(); }, { alt: pic ? 'Practice' : '', onalt: () => { nameIt(s); showIntro(); }, name: s.title });
   } catch (e) {
     if (stop.signal.aborted) return;
-    card('This file did not work', e.message || 'The file could not be read.', 'Choose another', () => $('file').click(), { alt: 'Back to songs', onalt: goHome });
+    card('This file did not work', e.message || 'The file could not be read.', pages ? 'Back to the pages' : 'Choose another', pages ? () => { goHome(); setTimeout(showTray, 60); } : () => $('file').click(), { alt: 'Back to songs', onalt: goHome });
   } finally { if (reading === stop) reading = null; }
 }
 function nameIt(s) { const v = $('name').value.trim(); if (v && v !== s.title) { s.title = v.slice(0, 80); $('songTitle').textContent = s.title; keep(); } }
@@ -692,11 +738,11 @@ const keyAt = (e) => {
 };
 const mouse = new Map();
 cv.onpointerdown = (e) => {
-  const m = keyAt(e); if (m === null) return;
+  const m = keyAt(e); if (m === null) { if (screen === 'player' && mode !== 'free') tapAt = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() }; return; }
   try { cv.setPointerCapture(e.pointerId); } catch { /* already lifted */ } mouse.set(e.pointerId, m); down.add(m);
   muteMicUntil = performance.now() + 1300; tone(m); noteOn(m, 'mouse');
 };
-cv.onpointerup = cv.onpointercancel = (e) => { const m = mouse.get(e.pointerId); mouse.delete(e.pointerId); if (![...mouse.values()].includes(m)) down.delete(m); };
+cv.onpointerup = cv.onpointercancel = (e) => { if (tapAt?.id === e.pointerId) { if (e.type === 'pointerup' && Math.hypot(e.clientX - tapAt.x, e.clientY - tapAt.y) < 12 && performance.now() - tapAt.t < 600) tapMusic(tapAt.x, tapAt.y); tapAt = null; } const m = mouse.get(e.pointerId); mouse.delete(e.pointerId); if (![...mouse.values()].includes(m)) down.delete(m); };
 
 addEventListener('keydown', (e) => {
   if (screen === 'home' || document.querySelector('dialog[open]') || mode === 'free' || e.ctrlKey || e.altKey || e.metaKey) return;
@@ -748,7 +794,7 @@ all('dialog').forEach((d) => { d.querySelector('.close').onclick = () => d.close
 
 // ---------- Settings ----------
 const showInputRows = () => all('.mic').forEach((e) => (e.hidden = cfg.input !== 'mic'));
-all('.settings').forEach((b) => (b.onclick = () => $('settings').showModal()));
+all('.settings').forEach((b) => (b.onclick = () => { $('chordOn').checked = cfg.chord; $('settings').showModal(); }));
 $('source').onclick = async () => {
   if (cfg.input === 'none') return $('settings').showModal();
   await startInput(); if (cfg.input === 'mic' && inputError === BLOCKED && $('card').hidden) { if (playing) setPlaying(false); blocked(); }
@@ -760,6 +806,7 @@ $('device').onchange = (e) => { cfg.device = e.target.value; save(); stopMic(); 
 $('sens').oninput = (e) => { cfg.sens = +e.target.value; if (detector) detector.sensitivity = cfg.sens / 100; save(); };
 $('a4').onchange = (e) => { cfg.a4 = Math.min(466, Math.max(415, +e.target.value || 440)); e.target.value = cfg.a4; cfg.tuned = 0; detector?.setTuning(cfg.a4); save(); };
 $('names').onchange = (e) => { cfg.names = e.target.value; save(); };
+$('chordOn').onchange = (e) => { cfg.chord = e.target.checked; save(); };
 $('paper').onchange = (e) => { cfg.paper = e.target.value; save(); };
 $('only').onchange = (e) => { cfg.only = e.target.checked; if (detector) detector.pianoOnly = cfg.only; save(); };
 $('hints').onchange = (e) => { cfg.hints = e.target.checked; save(); };
@@ -791,5 +838,5 @@ if (window.top === window) {
 }
 
 // For the tests
-window.__piano = () => ({ screen, box: cfg.view === 'staff' && inkBox && isFinite(inkBox[0]) ? { ink: inkBox.map((y) => y + staffTop), top: staffTop, line: lineY, cut: low.matches && !document.body.classList.contains('quiet') && staffTop < headH - 1 } : null, songNow: songT + ((performance.now() - last) / 1000) * (cfg.speed / 100), judge: judge && { lag: judge.lag, states: judge.list.map((x) => x.state), devs: judge.devs.map(Math.round), result: { ...judge.result(), bad: judge.result().bad.size } }, count: countText(), diary: diary.log, fingers: song.notes.map((n) => n.f), stepIdx, steps: steps.length, songT, playing, wrong, ended, listening: !!stream, inputError, mode, view: cfg.view, active: micActive, loop, wrongLog, theme: [theme.bg.id, theme.skin.id], gl: gfx.ok, shaderErrors: gfx.errors, title: song.title, notes: song.notes.length, waiting: [...(steps[stepIdx]?.notes || [])], keys: [...keys].map(([m, k]) => [m, k.x + k.w / 2, lineY + (k.black ? keyH * 0.3 : keyH * 0.8)]),
+window.__piano = () => ({ screen, chord: $('chord').hidden ? null : [$('chordTop').textContent, $('chordName').textContent, $('chordNotes').textContent], tray: tray.map((p) => p.file.name), box: cfg.view === 'staff' && inkBox && isFinite(inkBox[0]) ? { ink: inkBox.map((y) => y + staffTop), top: staffTop, line: lineY, cut: low.matches && !document.body.classList.contains('quiet') && staffTop < headH - 1 } : null, songNow: songT + ((performance.now() - last) / 1000) * (cfg.speed / 100), judge: judge && { lag: judge.lag, states: judge.list.map((x) => x.state), devs: judge.devs.map(Math.round), result: { ...judge.result(), bad: judge.result().bad.size } }, count: countText(), diary: diary.log, fingers: song.notes.map((n) => n.f), stepIdx, steps: steps.length, songT, playing, wrong, ended, listening: !!stream, inputError, mode, view: cfg.view, active: micActive, loop, wrongLog, theme: [theme.bg.id, theme.skin.id], gl: gfx.ok, shaderErrors: gfx.errors, title: song.title, notes: song.notes.length, waiting: [...(steps[stepIdx]?.notes || [])], keys: [...keys].map(([m, k]) => [m, k.x + k.w / 2, lineY + (k.black ? keyH * 0.3 : keyH * 0.8)]),
   gaps: (() => { const s = [...gaps].sort((a, b) => a - b); return { mid: s[s.length >> 1], p95: s[Math.floor(s.length * 0.95)], max: s.at(-1) }; })() });

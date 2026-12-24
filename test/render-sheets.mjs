@@ -1,8 +1,9 @@
-// Engraves random scores to images with Verovio (loaded from a CDN, test only). node render-sheets.mjs <port> <out> <from> <to>
+// Engraves random scores to images with Verovio (loaded from a CDN, test only). node render-sheets.mjs <port> <out> <from> <to> [real]
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { open } from './chrome.mjs';
 import { makeScore } from './score.mjs';
-const [port, out, from, to] = process.argv.slice(2);
+import { makeReal } from './score-real.mjs';
+const [port, out, from, to, real] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const b = await open(+port, `${out}/chrome${port}`);
 await b.ev(`new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/verovio@4.3.1/dist/verovio-toolkit-wasm.js';s.onload=()=>{verovio.module.onRuntimeInitialized=()=>{window.tk=new verovio.toolkit();ok()}};s.onerror=no;document.head.append(s)})`);
@@ -20,8 +21,8 @@ await b.ev(`window.draw=async(xml,font,scale)=>{
   }return pages}`);
 const FONTS = ['Bravura', 'Leipzig', 'Leland', 'Gootville', 'Petaluma'];
 for (let s = +from; s <= +to; s++) {
-  const sc = makeScore(s, { measures: 14, level: s % 4 ? 2 : 1 }), font = FONTS[s % 5], pages = await b.ev(`draw(${JSON.stringify(sc.xml)},'${font}',${[1, 0.8, 1.2][s % 3]})`);
-  writeFileSync(`${out}/s${s}.json`, JSON.stringify({ font, key: sc.key, beats: sc.beats, truth: sc.truth, pages }));
+  const sc = real ? makeReal(s) : makeScore(s, { measures: 14, level: s % 4 ? 2 : 1 }), font = FONTS[s % 5], pages = await b.ev(`draw(${JSON.stringify(sc.xml)},'${font}',${[1, 0.8, 1.2][s % 3]})`);
+  writeFileSync(`${out}/s${s}.json`, JSON.stringify({ font, key: sc.key, beats: sc.beats, up: sc.up, has: sc.has, truth: sc.truth, pages }));
 }
 console.log('done', from, to, b.errors.join());
 await b.close(); process.exit();

@@ -11,13 +11,25 @@ function grayOf(ctx, w, h) {
   for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (d[i] * 77 + d[i + 1] * 151 + d[i + 2] * 28) >> 8;
   return { gray: g, w, h };
 }
-async function photo(file) {
+const isPic = (f) => /^image\//.test(f.type) || /\.(png|jpe?g|webp|heic|heif|gif|bmp|avif)$/i.test(f.name), isPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+export const isPage = (f) => isPic(f) || isPdf(f), isPhoto = isPic;
+export const inOrder = (files) => [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+// A long scrolling screenshot holds several pages: cut it where a row is empty.
+function* slices({ gray, w, h }) {
+  if (h < w * 1.9) { yield { gray, w, h }; return; }
+  const ink = new Float32Array(h); for (let y = 0; y < h; y++) { let lo = 255, n = 0; for (let x = 0; x < w; x += 2) lo = Math.max(lo === 255 ? 0 : lo, gray[y * w + x]); for (let x = 0; x < w; x += 2) if (gray[y * w + x] < lo - 60) n++; ink[y] = n / (w / 2); }
+  const calm = Math.max(4, Math.round(w / 90)), busy = (y) => { let s = 0; for (let i = -calm; i <= calm; i++) s += ink[y + i] || 0; return s; };
+  let top = 0; while (h - top > w * 1.9) { let cut = 0, best = Infinity; for (let y = Math.round(top + w * 0.9); y < Math.min(h - w * 0.35, top + w * 1.6); y++) { const v = busy(y) + Math.abs(y - top - w * 1.35) / w * 0.01; if (v < best) { best = v; cut = y; } } if (!cut) break; yield { gray: gray.slice(top * w, cut * w), w, h: cut - top }; top = cut; }
+  yield { gray: gray.slice(top * w), w, h: h - top };
+}
+async function photo(file, turn = 0) {
   const url = URL.createObjectURL(file), img = new Image();
   try {
     await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error(`${file.name} cannot be opened as a picture. Try a JPG or PNG.`)); img.src = url; });
-    const k = Math.min(1, LONG / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
-    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
-    const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    const side = turn % 2, iw = side ? img.naturalHeight : img.naturalWidth, ih = side ? img.naturalWidth : img.naturalHeight, long = ih > iw * 1.9; // a long screenshot keeps its width
+    const k = Math.min(1, long ? Math.min(2200 / iw, 15000 / ih, Math.sqrt(1.6e7 / (iw * ih))) : LONG / Math.max(iw, ih)), c = document.createElement('canvas'), dw = Math.round(img.naturalWidth * k), dh = Math.round(img.naturalHeight * k);
+    c.width = side ? dh : dw; c.height = side ? dw : dh;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.translate(c.width / 2, c.height / 2); g.rotate((turn * Math.PI) / 2); g.drawImage(img, -dw / 2, -dh / 2, dw, dh);
     const page = grayOf(g, c.width, c.height); c.width = c.height = 0; return page;
   } finally { URL.revokeObjectURL(url); }
 }
@@ -41,28 +53,32 @@ function reader() { // the heavy work runs beside the page so nothing freezes
   return { page: (p) => ask({ page: p }, [p.gray.buffer]), finish: () => ask({ finish: true }), stop: () => w.terminate() };
 }
 async function fromPictures(title, pages, count, step, signal) {
-  const r = reader(); let i = 0, staves = 0;
+  const r = reader(), empty = []; let i = 0, staves = 0;
   const halt = () => { if (signal?.aborted) throw new DOMException('Stopped', 'AbortError'); };
   try {
-    for await (const p of pages) { halt(); step(`Reading page ${++i} of ${count()}`, (i - 0.6) / count()); staves += (await r.page(p)).staves || 0; halt(); }
+    for await (const p of pages) { halt(); step(`Reading page ${++i} of ${count()}`, (i - 0.6) / count()); const got = (await r.page(p)).staves || 0; if (!got) empty.push(i); staves += got; halt(); }
     step('Putting the notes together', 0.98);
     const m = await r.finish();
     if (!staves) throw new Error('No music staves were found. Take the photo straight from above, in good light, with the page filling the picture.');
     if (m.notes.length < 3) throw new Error('Staves were found but hardly any notes. A sharper or larger picture should help.');
     const spq = 60 / 90, notes = m.notes.map((n) => ({ midi: n.midi, t: n.q * spq, d: n.d * spq * 0.95, hand: n.staff ? 'L' : 'R', q: n.q, l: n.d }));
     const start = m.bars[0] ? 0 : notes[0].t; for (const n of notes) n.t -= start;
-    return { title, notes, bars: m.bars, bar: m.usual, key: m.key, spq, from: 'sheet', measures: m.measures, odd: m.odd };
+    return { title, notes, bars: m.bars, bar: m.usual, key: m.key, spq, from: 'sheet', measures: m.measures, odd: m.odd, empty, read: i };
   } finally { r.stop(); }
 }
 export async function openFiles(files, step = () => {}, signal) {
   const list = [...files], f = list[0], name = f.name.toLowerCase(), head = new Uint8Array(await f.slice(0, 5).arrayBuffer()), magic = String.fromCharCode(...head);
   if (magic.startsWith('MThd') || /\.midi?$/.test(name)) { try { return { title: base(f), ...parseMidi(await f.arrayBuffer()) }; } catch (e) { throw e instanceof RangeError ? new Error('This MIDI file is damaged or cut short.') : e; } }
+  if (list.every(isPage) && (list.length > 1 || isPic(f))) return openPages(list.map((file) => ({ file })), step, signal);
   if (magic === '%PDF-' || /\.pdf$/.test(name)) { let n = 1; step('Opening the PDF', 0.03); return fromPictures(base(f), pdfPages(f, (v) => { n = v; }), () => n, step, signal); }
   if (magic.startsWith('PK') || /\.mxl$/.test(name)) { const s = parseMusicXml(await readMxl(await f.arrayBuffer())); return { ...s, title: s.title || base(f) }; }
   if (/\.(musicxml|xml)$/.test(name) || /^\s*(\uFEFF)?\s*</.test(await f.slice(0, 40).text())) { const s = parseMusicXml(await f.text()); return { ...s, title: s.title || base(f) }; }
-  if (/^image\//.test(f.type) || /\.(png|jpe?g|webp|heic|heif|gif|bmp|avif)$/.test(name)) {
-    const pics = list.filter((x) => /^image\//.test(x.type) || /\.(png|jpe?g|webp|heic|heif|gif|bmp|avif)$/i.test(x.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    return fromPictures(base(pics[0]), (async function* () { for (const p of pics) yield await photo(p); })(), () => pics.length, step, signal);
-  }
   throw new Error('This file type is not supported. Use a photo, PDF, MusicXML or MIDI file.');
+}
+// pages: [{ file, turn }] in the order they are played. Photos and PDF files can be mixed.
+export function openPages(pages, step = () => {}, signal) {
+  let count = pages.length;
+  return fromPictures(base(pages[0].file), (async function* () {
+    for (const { file, turn } of pages) { if (isPdf(file)) yield* pdfPages(file, (n) => { count += n - 1; }); else { const cut = [...slices(await photo(file, turn))]; count += cut.length - 1; yield* cut; } }
+  })(), () => count, step, signal);
 }

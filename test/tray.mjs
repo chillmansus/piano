@@ -1,0 +1,11 @@
+// Puts several pictures together in the tray and compares the notes page by page. node tray.mjs <port> <dir> <sheets dir> <pages, like 30,22> <what to do in the tray (js)> <files...>
+import { readFileSync } from 'node:fs';
+import { open, wait } from './chrome.mjs';
+const [port, dir, sheets, order, steps, ...files] = process.argv.slice(2), p = await open(+port, dir), { ev } = p;
+await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await p.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+await p.go('http://127.0.0.1:8765/'); await p.until('window.__piano'); await ev('localStorage.clear()'); const give = async (sel, list) => { const { root } = await p.send('DOM.getDocument'), { nodeId } = await p.send('DOM.querySelector', { nodeId: root.nodeId, selector: sel }); await p.send('DOM.setFileInputFiles', { nodeId, files: list }); await wait(500); };
+await give('#file', files.slice(0, 1)); for (const f of files.slice(1)) await give('#moreFiles', [f]); // one after the other, as from a camera
+if (steps) await ev(steps); await wait(300); await p.shot(`${dir}/tray.png`); console.log('tray:', await ev('__piano().tray.join(", ")'), '| button:', await ev(`document.getElementById('readPages').textContent`)); const t0 = Date.now(); await ev(`document.getElementById('readPages').click()`);
+await p.until(`/ready|did not work/.test(document.getElementById('cardTitle').textContent)`, 80000); const secs = (Date.now() - t0) / 1000, got = (await ev(`(JSON.parse(localStorage.getItem('piano-songs')||'[]')[0]||{n:[]}).n.map(n=>[n[0],n[4]])`));
+let off = 0; const out = []; for (const s of order.split(',')) { const d = JSON.parse(readFileSync(`${sheets}/s${s}.json`)), want = d.truth.filter((n) => !n.tied), best = [0, 0]; for (let o = off - 8; o <= off + 8; o += 0.5) { const ok = want.filter((w) => got.some((g) => g[0] === w.midi && Math.abs(g[1] - w.q - o) < 0.03)).length; if (ok > best[0]) { best[0] = ok; best[1] = o; } } out.push(`s${s} ${best[0]} of ${want.length} (starts at beat ${best[1]})`); off = best[1] + 14 * (d.beats || 4); }
+await p.shot(`${dir}/ready.png`); console.log(`${secs.toFixed(1)} s |`, await ev(`document.getElementById('cardText').textContent`), '|', out.join(', '), '| errors:', p.errors.join() || 'none'); await p.close();

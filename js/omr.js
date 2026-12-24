@@ -285,6 +285,14 @@ export function readPage(gray, w0, h0, opt = {}) {
             let m = 0, n = 0; for (let j = 12; j < 14; j++) for (let i = 0; i < 8; i++) { n += f[j * 8 + i]; m += f[j * 8 + i] * (i + 0.5); }
             c.k.c = m / (n || 1) > 4.6 ? 'n' : 'b';
           }
+          if (c.w < 1.15 && c.h > 2.3 && c.h < 3.3 && (!c.k || c.k.c === '#')) {
+            let tr = 0, bl = 0, tl = 0, br = 0; for (let j = 0; j < 2; j++) for (let i = 0; i < 4; i++) { tl += f[j * 8 + i]; tr += f[j * 8 + i + 4]; bl += f[(13 - j) * 8 + i]; br += f[(13 - j) * 8 + i + 4]; }
+            if (tr < 0.6 && bl < 0.6 && tl > 0.6 && br > 0.6) c.k = { c: 'n', d: Math.min(9, c.k?.d ?? 9) };
+          }
+          if (c.x0 > s.x0 + 5 * S && c.w > 1.4 && c.w < 2.6 && c.h > 1.7 && c.h < 6) { // a clef change in the middle of a line is printed smaller
+            let d = Math.min(7.5, c.k ? c.k.d : 99), found = null; for (const z of [0.67, 0.73, 0.79]) { const q = Float32Array.from(f); q[FW * FH] /= z; q[FW * FH + 1] /= z; const v = classify(q); if (v && (v.c === 'G' || v.c === 'F') && v.d < d) { d = v.d; found = v; } }
+            if (found && Math.abs(pos(c.cx, c.cy) - (found.c === 'G' ? 4 : 2.5)) < 2) c.k = { ...found, small: true };
+          }
         }
       }
       if (opt.collect) opt.collect({ comps, at, S, k, tan, w0, h0, w, h });
@@ -313,7 +321,11 @@ export function readPage(gray, w0, h0, opt = {}) {
         key += c.k.c === '#' ? 1 : -1; kx = c.x1; skip.add(c.id);
       }
       for (const c of comps) if (is(c, 'd') && c.x0 < kx + 4.5 * S && c.h > 1.4 && c.h < 5) skip.add(c.id); // time signature
-      const headFrom = kx + 0.3 * S;
+      // any two shapes stacked in the upper and lower half of the staff right after the key are the time signature too
+      const half = (c, k) => c.x0 > kx - S * 0.2 && c.x0 < kx + 4.5 * S && c.h > 1.5 && c.h < 2.45 && c.w > 0.6 && c.w < 2.6 && Math.abs(c.cy - (s.top(c.cx) + (1 + 2 * k) * S)) < 0.4 * S; let timeEnd = kx;
+      for (const a of comps) if (half(a, 0)) for (const c of comps) if (half(c, 1) && Math.abs(a.cx - c.cx) < 0.5 * S) { skip.add(a.id); skip.add(c.id); timeEnd = Math.max(timeEnd, a.x1, c.x1); }
+      for (const c of comps) if (c.x0 > kx && c.x0 < kx + 4.5 * S && c.w > 0.6 && c.w < 2.6 && c.h > 3.5 && c.h < 4.7 && Math.abs(c.cy - s.top(c.cx) - 2 * S) < 0.3 * S && is(c, 'd')) { skip.add(c.id); timeEnd = Math.max(timeEnd, c.x1); }
+      const headFrom = timeEnd + 0.3 * S;
       sys.clefs[si] = clefs.map((c) => ({ x: c.x, c: c.c })); sys.keys[si] = key;
 
       // note heads
@@ -479,7 +491,18 @@ export function readPage(gray, w0, h0, opt = {}) {
         const right = Math.max(...c.heads.map((z) => z.x));
         const dot = comps.some((o) => o.w > 0.18 && o.w < 0.65 && o.h > 0.18 && o.h < 0.65 && o.n > 0.45 * o.w * o.h * S * S && o.cx > right + 0.75 * S && o.cx < right + 2 * S && c.heads.some((z) => Math.abs(o.cy - z.y) < 0.68 * S));
         if (dot) d *= 1.5;
-        items.push({ x: c.x, staff: si, d, heads: c.heads.map((z) => ({ x: z.x, y: z.y, p: z.p })), stem: c.stem });
+        items.push({ x: c.x, staff: si, d, heads: c.heads.map((z) => ({ x: z.x, y: z.y, p: z.p })), stem: c.stem, g: c.stem && d < 1 ? si * 1e5 + (at(Math.round(c.stem.x), Math.round(c.stem.y)) || at(Math.round(c.stem.x), Math.round(c.stem.y - c.stem.dir * 2))) : 0 });
+      }
+      const beams = new Map(); for (const it of items) if (it.staff === si && it.g % 1e5) (beams.get(it.g) || beams.set(it.g, []).get(it.g)).push(it);
+      for (const [g, l] of beams) { // a digit that touches the beam is not a note
+        const ups = l.filter((i) => i.stem.dir < 0), main = ups.length * 2 > l.length ? ups : l.filter((i) => i.stem.dir > 0); if (main.length < 2 || main.length === l.length) continue;
+        const line = (x) => { const a = main[0], b = main.at(-1); return a.stem.y + ((b.stem.y - a.stem.y) * (x - a.x)) / (b.x - a.x || 1); };
+        for (const i of l) if (!main.includes(i) && i.heads.length === 1 && Math.abs(i.heads[0].y - line(i.x)) < 2.2 * S) { items.splice(items.indexOf(i), 1); beams.set(g, main); main[0].digit = true; }
+      }
+      for (const l of beams.values()) if (l.length === 3 || l.length === 6) { // is there a small digit at the middle of the group?
+        const mid = (l[0].x + l.at(-1).x) / 2, dir = l[0].stem.dir, tip = l.reduce((a, i) => a + i.stem.y / l.length, 0), low = dir < 0 ? Math.max(...l.flatMap((i) => i.heads.map((z) => z.y))) : Math.min(...l.flatMap((i) => i.heads.map((z) => z.y)));
+        const digit = (y, sign) => comps.some((c) => c.w > 0.45 && c.w < 1.3 && c.h > 0.8 && c.h < 1.9 && Math.abs(c.cx - mid) < 0.9 * S && (c.cy - y) * sign > 0.2 * S && (c.cy - y) * sign < 2.6 * S);
+        if (l[0].digit || digit(tip, dir) || digit(low, -dir)) for (const i of l) i.three = true;
       }
       // accidentals belong to the nearest head to their right at the same height
       const accs = comps.filter((c) => is(c, '#', 'b', 'n', 'x') && !skip.has(c.id));
@@ -487,6 +510,13 @@ export function readPage(gray, w0, h0, opt = {}) {
         const p = pos(a.cx, accY(a)); let best = null;
         for (const it of items) if (it.staff === si) for (const z of it.heads) { const dx = (z.x - a.cx) / S; if (dx > 0.6 && dx < 5 && Math.abs(z.p - p) < 0.95 && (!best || dx < best.dx)) best = { z, dx }; }
         if (best) best.z.acc = a.k.c;
+      }
+      for (const it of items) if (it.staff === si) for (const z of it.heads) { // an accidental that touches its note
+        if (z.acc) continue; const id = at(Math.round(z.x), Math.round(z.y)), x1 = Math.round(z.x - 0.7 * S), x0 = Math.round(z.x - 2.3 * S), y0 = Math.round(z.y - 1.9 * S), WX = x1 - x0, HY = Math.round(3.8 * S), c0 = comps[id - 1]; if (!c0 || c0.x0 > z.x - 1.15 * S) continue;
+        const seen = new Uint8Array(WX * HY); for (let i = 0; i < WX * HY; i++) { if (seen[i] || at(x0 + (i % WX), y0 + ((i / WX) | 0)) !== id) continue; const st2 = [i], c = { x0: 1e9, x1: 0, y0: 1e9, y1: 0 }, own = new Set([i]); seen[i] = 1;
+          while (st2.length) { const j = st2.pop(), x = j % WX, y = (j / WX) | 0; c.x0 = Math.min(c.x0, x); c.x1 = Math.max(c.x1, x); c.y0 = Math.min(c.y0, y); c.y1 = Math.max(c.y1, y); for (let dy = -2; dy <= 2; dy++) for (let dx = -1; dx <= 1; dx++) { const a = x + dx, e = y + dy, k = e * WX + a; if (a >= 0 && e >= 0 && a < WX && e < HY && !seen[k] && at(x0 + a, y0 + e) === id) { seen[k] = 1; own.add(k); st2.push(k); } } }
+          const cw = (c.x1 - c.x0 + 1) / S, ch = (c.y1 - c.y0 + 1) / S; if (cw < 0.5 || cw > 1.4 || ch < 2.1 || ch > 3.5) continue; const k = classify(features((x, y) => own.has(y * WX + x), c, S)); if (k && '#bn'.includes(k.c) && k.d < 16) { const p = pos(z.x, y0 + (k.c === 'b' ? c.y1 - 0.7 * S : (c.y0 + c.y1) / 2)); if (Math.abs(p - z.p) < 0.95) z.acc = k.c; }
+        }
       }
       // rests
       for (const c of comps) {
@@ -509,6 +539,7 @@ export function readPage(gray, w0, h0, opt = {}) {
       return true;
     });
     for (let i = items.length; i--;) if (!items[i].rest && !items[i].heads.length) items.splice(i, 1);
+    if (st.length === 1) sys.bars = sys.bars.filter((x) => !items.some((i) => i.stem && Math.abs(i.stem.x - x) < 0.35 * S));
     sys.S = S; sys.x1 = x1;
     return sys;
   }
@@ -527,9 +558,33 @@ function clock(cols) {
 }
 // How badly a bar adds up: wrong total length, and notes that end where nothing starts.
 function misfit(m, usual) {
-  let c = Math.min(3, Math.abs(m.len - usual) * 2) + (Math.abs(m.len - usual) > 0.01 ? 1 : 0); const starts = [0, 1].map((s) => m.cols.filter((q) => q.items.some((i) => i.staff === s)).map((q) => q.t));
+  let c = Math.min(6, Math.abs(m.len - usual) * 2) + (Math.abs(m.len - usual) > 0.01 ? 1 : 0); const starts = [0, 1].map((s) => m.cols.filter((q) => q.items.some((i) => i.staff === s)).map((q) => q.t));
   for (const q of m.cols) for (const i of q.items) { const e = q.t + i.d; if (i.rest && i.d >= 4) continue; if (Math.abs(e - usual) > 0.01 && !starts[i.staff].some((t) => Math.abs(t - e) < 0.01)) c += 1; }
   return c;
+}
+// A bar that does not add up: weigh all its notes together. Lengths may have been misread and three notes may
+// share the time of two; the reading that needs the fewest corrections wins.
+function balance(m, usual, look = 0) {
+  const E = 0.012, same = (a, b) => Math.abs(a - b) < E, groups = new Map(), all = m.cols.flatMap((c) => c.items); for (const it of all) if (it.g % 1e5) (groups.get(it.g) || groups.set(it.g, []).get(it.g)).push(it);
+  const three = new Map(); for (const [g, l] of groups) if ((l.length === 3 || l.length === 6) && l.every((i) => i.d === l[0].d)) three.set(g, l[0].three ? 0.1 : 0.9);
+  const options = (it) => { const d = it.d, dotted = Math.abs(Math.log2(d) % 1) > 0.01, o = [[d, 0]]; for (const [f, c] of [[0.5, 1], [2, 1], [1.5, 0.9], [2 / 3, 0.9], [0.25, 1.5]]) if (!(f === 1.5 && dotted) && !(f === 2 / 3 && !dotted) && d * f >= 0.24 && d * f <= 6) o.push([d * f, c]); if (it.rest) o.push([0, 1.2]); return o; };
+  let beam = [{ t: 0, dt: 0, ends: [], cost: 0, pick: [], trip: {} }];
+  const add = (states, it) => { const out = []; for (const s of states) { const put = (d, c, trip = s.trip) => out.push({ ...s, cost: s.cost + c, pick: [...s.pick, d], trip, ends: d && !(it.rest && d >= 4) ? [...s.ends, [s.t + d, it.staff]] : s.ends });
+    const k = three.get(it.g); if (k !== undefined && s.trip[it.g] === 1) { put((it.d * 2) / 3, 0); continue; } for (const [d, c] of options(it)) put(d, c, k !== undefined ? { ...s.trip, [it.g]: 0 } : s.trip); if (k !== undefined && s.trip[it.g] === undefined) put((it.d * 2) / 3, k, { ...s.trip, [it.g]: 1 }); } return out; };
+  const trim = (states) => { const best = new Map(); for (const s of states) { const k = s.t.toFixed(2) + '|' + s.dt.toFixed(2) + '|' + s.ends.map(([e, f]) => e.toFixed(2) + f).sort().join() + JSON.stringify(s.trip), b = best.get(k); if (!b || s.cost < b.cost) best.set(k, s); } return [...best.values()].sort((a, b) => a.cost - b.cost).slice(0, look || 400); };
+  m.cols.forEach((col, ci) => {
+    if (ci) { const out = [], has = [0, 1].map((f) => col.items.some((i) => i.staff === f)), dx = col.x - m.cols[ci - 1].x, was = ci > 1 ? m.cols[ci - 1].x - m.cols[ci - 2].x : 0;
+      for (const s of beam) { const later = [...new Set(s.ends.map((e) => +e[0].toFixed(3)))].filter((e) => e > s.t + E).sort((a, b) => a - b).slice(0, 2); if (!later.length) later.push(s.t + 0.25);
+        later.forEach((t, n) => { let c = n * 1.2 + (s.ends.length ? 0 : 1.5) + (t > usual - E ? 3 : 0); for (const f of [0, 1]) { const mine = s.ends.filter((e) => e[1] === f), here = mine.some((e) => same(e[0], t)); if (here && !has[f]) c += 0.9; if (!here && has[f] && mine.length) c += 0.5; }
+          const dt = t - s.t; if (was && s.dt) c += Math.min(1.5, 0.5 * Math.abs(Math.log2(dx / was) - 0.6 * Math.log2(dt / s.dt))); // longer notes take more room
+          out.push({ ...s, t, dt, cost: s.cost + c, ends: s.ends.filter((e) => e[0] > t + E) }); }); }
+      beam = trim(out); }
+    for (const it of col.items) beam = trim(add(beam, it));
+  });
+  let best = null; for (const s of beam) { const end = Math.max(s.t, ...s.ends.map((e) => e[0])), short = new Set(s.ends.filter((e) => !same(e[0], end)).map((e) => e[0].toFixed(2) + e[1])); const c = s.cost + (same(end, usual) ? 0 : 1 + Math.min(5, 2 * Math.abs(end - usual))) + 0.9 * short.size; if (!best || c < best.c) best = { c, s }; }
+  if (look) return best ? best.c : 9; if (!best) return; const before = misfit(m, usual), was = all.map((i) => i.d), drop = new Set(); all.forEach((it, i) => { if (best.s.pick[i]) it.d = best.s.pick[i]; else drop.add(it); });
+  const cols = m.cols; if (drop.size) m.cols = m.cols.map((c) => ({ ...c, items: c.items.filter((i) => !drop.has(i)) })).filter((c) => c.items.length); Object.assign(m, clock(m.cols));
+  if (misfit(m, usual) > before) { all.forEach((it, i) => { it.d = was[i]; }); m.cols = cols; Object.assign(m, clock(m.cols)); } else m.fixed = true;
 }
 // Turns the pages' symbols into notes with times, in quarters.
 export function toNotes(pages) {
@@ -562,20 +617,12 @@ export function toNotes(pages) {
   });
   const lens = measures.filter((m) => !m.rest).map((m) => Math.round(m.len * 4) / 4).sort((a, b) => a - b);
   const count = new Map(); for (const l of lens) count.set(l, (count.get(l) || 0) + 1);
-  const usual = [...count].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0] || 4;
-  // A bar that does not add up usually has one misread length: try changing one or two and keep what fits best
-  if (usual >= 1.5) for (const m of measures) if (!m.rest && m.cols.length < 40) {
-    let cost = misfit(m, usual);
-    for (let round = 0; round < 3 && cost > 0.5; round++) {
-      let best = null; const things = m.cols.flatMap((c) => c.items);
-      for (const it of things) for (const f of [0.5, 2, 1.5, 2 / 3, 0.25]) {
-        const d = it.d, dotted = Math.abs(Math.log2(d) % 1) > 0.01; if ((f === 1.5 && dotted) || (f === 2 / 3 && !dotted) || d * f < 0.25 || d * f > 6) continue;
-        it.d = d * f; const c = misfit({ cols: m.cols, ...clock(m.cols) }, usual) + (f === 0.5 || f === 2 ? 0.4 : 0.7); it.d = d;
-        if (c < cost - 0.3 && (!best || c < best.c)) best = { c, it, d: d * f };
-      }
-      if (!best) break;
-      best.it.d = best.d; Object.assign(m, clock(m.cols)); cost = misfit(m, usual); m.fixed = true;
-    }
+  const fit = measures.filter((m) => !m.rest && m.cols.length < 40).slice(1, 15), often = [...count].sort((a, b) => b[1] - a[1] || b[0] - a[0]); let usual = often[0]?.[0] || 4;
+  if (fit.length > 2 && often[0][1] < lens.length * 0.75) { // unclear: which length explains the bars best?
+    let low = Infinity; for (const u of new Set([...often.slice(0, 3).map((o) => o[0]), 4, 3, 2])) if (u >= 1.5) { const c = fit.reduce((a, m) => a + (misfit(m, u) < 0.5 ? 0 : Math.min(4, balance(m, u, 24))), 0) + ([1.5, 2, 3, 4, 6].includes(u) ? 0 : 1.5); if (c < low - 0.01) { low = c; usual = u; } }
+  }
+  if (usual >= 1.5) for (const m of measures) if (!m.rest && m.cols.length < 40 && !(m === measures[0] && m.len < usual - 0.01 && misfit(m, m.len) < 0.5)) { // (the first bar may be a short upbeat)
+    if (misfit(m, usual) > 0.5) balance(m, usual);
   }
   const notes = [], bars = []; let T = 0, odd = 0; const lastOf = new Map();
   measures.forEach((m, mi) => {

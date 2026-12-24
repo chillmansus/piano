@@ -33,6 +33,8 @@
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.500c-2-1.500-4.500-2-8-2v13c3.500 0 6 .5 8 2 2-1.500 4.500-2 8-2v-13c-3.500 0-6 .5-8 2zM12 6.500v13"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h3.500l1.500-2.500h6L16.500 8H20v11H4z"/><circle cx="12" cy="13" r="3.300"/></symbol>
+  <symbol id="i-turn" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.400-5.300M19 4.500v4.200h-4.200"/></symbol>
   <symbol id="i-bin" viewBox="0 0 24 24"><path d="M5 7h14M9.500 7V4.500h5V7M7 7l.8 12.500h8.400L17 7"/></symbol>
 </svg>
 <canvas id="fx" aria-hidden="true"></canvas>
@@ -60,6 +62,7 @@
 
 <div id="heard" aria-live="off"></div>
 <button id="hint" hidden></button>
+<div id="chord" hidden><button id="chordPlay" aria-label="Hear this chord"><span id="chordTop"></span><b id="chordName"></b><span id="chordNotes"></span><canvas id="chordKeys" aria-hidden="true"></canvas></button><button class="icon" id="chordClose" aria-label="Hide chords"><svg><use href="#i-x"/></svg></button></div>
 
 <section id="card" hidden>
   <h1 id="cardTitle"></h1><p id="cardText"></p>
@@ -81,7 +84,7 @@
       <div class="tools"><button class="icon themes" aria-label="Themes"><svg><use href="#i-theme"/></svg></button><button class="icon settings" aria-label="Settings"><svg><use href="#i-gear"/></svg></button></div>
     </div>
     <div class="starts">
-      <button id="import" class="primary big"><svg><use href="#i-plus"/></svg><span><b>Add sheet music</b><small>Photo, PDF, MusicXML or MIDI</small></span></button>
+      <button id="import" class="primary big"><svg><use href="#i-plus"/></svg><span><b>Add sheet music</b><small>Photos, PDF, MusicXML or MIDI</small></span></button>
       <button id="free" class="big"><svg><use href="#i-mic"/></svg><span><b>Free play</b><small>See the name of every note you play</small></span></button>
     </div>
     <input id="file" type="file" multiple hidden>
@@ -115,6 +118,13 @@
   <div class="body"><p id="aboutText"></p><dl id="facts" class="facts"></dl><h3 id="techHead">Techniques in this song</h3><div id="techs"></div></div>
 </dialog>
 
+<dialog id="pages" aria-labelledby="pagesTitle">
+  <div class="head"><h2 id="pagesTitle">Your pages</h2><button class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+  <p class="hint" id="pagesNote"></p><ol id="tray"></ol>
+  <div class="foot"><div class="acts"><button id="morePages"><svg><use href="#i-plus"/></svg>Add photos</button><button id="camera"><svg><use href="#i-cam"/></svg>Take a photo</button></div><button id="readPages" class="primary"></button></div>
+  <input id="moreFiles" type="file" accept="image/*,application/pdf" multiple hidden><input id="shot" type="file" accept="image/*" capture="environment" hidden>
+</dialog>
+
 <dialog id="diary" aria-labelledby="diaryTitle">
   <div class="head"><h2 id="diaryTitle">Practice diary</h2><button class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
   <div class="body"><div id="weekBig"></div><dl id="diaryFacts" class="facts"></dl>
@@ -135,6 +145,8 @@
     <label class="row">Sheet music paper <select id="paper"><option value="light">Light</option><option value="dark">Dark</option></select></label>
     <label class="check"><input id="fingers" type="checkbox" role="switch"> Show finger numbers</label>
     <p class="hint">1 is the thumb and 5 is the little finger. The numbers are suggestions, so change them if your hand prefers it.</p>
+    <label class="check"><input id="chordOn" type="checkbox" role="switch"> Show the chord box</label>
+    <p class="hint">You can also tap any part of the music to see its chord. Tap the box to hear it.</p>
     <label class="check"><input id="hints" type="checkbox" role="switch"> Show technique names while playing</label>
     <label class="check"><input id="lenient" type="checkbox" role="switch"> In chords of 3 or more, one note may be missed</label>
     <label class="check"><input id="full" type="checkbox" role="switch"> Always show all 88 keys</label>
