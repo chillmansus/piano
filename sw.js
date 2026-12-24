@@ -1,5 +1,5 @@
 // Lets the app run offline. Online it always takes the newest files; after 3 slow seconds it uses the saved ones.
-const CACHE = 'piano-10';
+const CACHE = 'piano-11';
 const ASSETS = ['./', 'style.css', 'manifest.webmanifest', 
   ...['app', 'detector', 'songs', 'midi', 'musicxml', 'import', 'omr', 'omr-glyphs', 'omr-worker', 'scenes', 'skins', 'gfx', 'particles', 'staff', 'glyphs', 'season', 'lessons', 'technique', 'fingers', 'timing', 'diary', 'chords', 'colors', 'piano', 'touch'].map((f) => `js/${f}.js`),
   ...['pdf.min.mjs', 'pdf.worker.min.mjs'].map((f) => `lib/pdfjs-4.10.38/${f}`),

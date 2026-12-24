@@ -18,7 +18,7 @@ and waits until you play the right note.
 - **Real piano sound:** recordings of a concert grand, tuned key by key the way a piano tuner would.
 - **Loud and soft:** the app plays with a musician's touch and shows it: strong notes are wide and bright, soft ones narrow.
   MIDI velocities and written marks (p, mf, f, accents, wedges) are followed; other songs get natural phrasing.
-- **Chords:** tap any part of the music to see and hear its chord.
+- **Chords:** tap any part of the music to see its chord. Tap the chord box to hear it and light up the keys that part uses.
 - **Technique exercises:** legato, slurs, staccato, trills, slides and more.
 - **Piano only:** voices, claps and bumps are turned down, and the app follows a piano that is slightly out of tune.
 - **Themes:** 100 backgrounds and 100 note styles. They follow the date by themselves, or you pick your own.

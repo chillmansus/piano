@@ -73,7 +73,7 @@ const wrongLog = [];
 const LEAD = 1.5;
 let judge = null, runSpeed = 100, clickTo = -Infinity, counting = false, said = null; // playing in time
 let hitAt = 0, byEar = false, slips = new Set(), lastNote = 0, unsaved = 0; // for the diary
-let chords = null, spot = null, tapAt = null, pxps = 0, linePx = 0, chordShown = ''; // the chord box
+let chords = null, spot = null, tapAt = null, pxps = 0, linePx = 0, chordShown = '', boxed = null, pin = null; // the chord box, and the chord held on the keys
 const tags = []; // short words next to a key, such as Late
 let diary; { let old = {}; try { old = JSON.parse(localStorage.getItem('piano-diary') || '{}'); } catch { /* start a new one */ } diary = createDiary(old, (log) => { try { localStorage.setItem('piano-diary', JSON.stringify(log)); } catch { /* private browsing */ } }); }
 
@@ -263,7 +263,7 @@ const bar1 = () => { const b = score().bars; return Math.max(1.2, b[1] - b[0] ||
 const lead = () => (mode === 'time' ? bar1() : LEAD), top0 = () => (loop ? loop.a - (mode === 'time' ? bar1() : 0.8) : -lead()); // where a run starts
 function newJudge(from) { return createJudge(song.notes.filter((n) => cfg.hand.includes(n.hand) && !n.free && n.t >= (loop ? loop.a - 0.02 : from - 0.02) && (!loop || n.t < loop.b)), { lag: cfg.lag[cfg.input] ?? 0, lenient: cfg.lenient, ear: cfg.input === 'mic' }); }
 function loadSong(s) {
-  song = s; sheet = null; chords = null; spot = null; chordShown = ''; slips = new Set(); if (!s.notes[0].f) addFingers(s); notesOf = null; tip = null; song.len = Math.max(...song.notes.map((n) => n.t + n.d)); loop = null; wrong = 0;
+  song = s; sheet = null; chords = null; spot = pin = null; chordShown = ''; slips = new Set(); if (!s.notes[0].f) addFingers(s); notesOf = null; tip = null; song.len = Math.max(...song.notes.map((n) => n.t + n.d)); loop = null; wrong = 0;
   $('songTitle').textContent = song.title; $('songBy').textContent = song.by || '';
   flow = addTouch(s.notes, score().bars, sheet.per); buildSteps(); seek(-LEAD); showLoop();
 }
@@ -454,8 +454,10 @@ function drawFree(now, out, labels) {
   }
   rising = rising.filter((n) => !n.off || now - n.off < 12000);
 }
+const pale = (hex) => `rgb(${rgb(hex).map((v) => Math.round(v + (255 - v) * 0.38))})`; // a chord on show is lighter than the note to play now
 function drawKeys(now, wait, atLine) {
   const lit = new Map(), nums = new Map();
+  if (pin) for (const [m, n] of pin.keys) { lit.set(m, pale(C[n.hand])); nums.set(m, n.f); }
   for (const m of micActive) lit.set(m, '#cdd3dc'); for (const m of down) lit.set(m, '#cdd3dc');
   if (atLine) for (const n of song.notes) { if (n.t > wait.t + 0.04) break; if (Math.abs(n.t - wait.t) < 0.04 && cfg.hand.includes(n.hand)) { lit.set(n.midi, hits.has(n.midi) ? GOOD : C[n.hand]); nums.set(n.midi, n.f); } }
   if (judge && playing) for (const x of judge.list) { if (x.n.t > songT + 0.03) break; if (!x.state && x.n.t > songT - 0.4) { lit.set(x.n.midi, C[x.n.hand]); nums.set(x.n.midi, x.n.f); } }
@@ -641,7 +643,7 @@ const chordAt = (t) => { const l = chordList(); return l.find((c) => t < c.t1 - 
 const dockW = () => (cfg.chord && low.matches && cfg.view === 'staff' ? 148 + inset.r : 0); // on a phone held sideways the sheet makes room
 function showChord() {
   const on = cfg.chord && screen === 'player' && mode !== 'free' && $('card').hidden; if (spot && Math.abs(songT - spot.at) > 0.06) spot = null; // the song moved on: follow it
-  const c = on ? spot?.c || chordAt(Math.max(0, mode === 'practice' && steps[stepIdx] && playing ? Math.max(songT, steps[stepIdx].t - 0.02) : songT)) : null, id = c ? `${c.t0}${cfg.names}${low.matches}${C.R}` : ''; if (id === chordShown) return; chordShown = id; $('chord').hidden = !c; document.body.classList.toggle('chording', !!c); if (!c) return;
+  const c = on ? spot?.c || chordAt(Math.max(0, mode === 'practice' && steps[stepIdx] && playing ? Math.max(songT, steps[stepIdx].t - 0.02) : songT)) : null, id = c ? `${c.t0}${cfg.names}${low.matches}${C.R}` : ''; boxed = c; if (pin && pin.c !== c) pin = null; if (id === chordShown) return; chordShown = id; $('chord').hidden = !c; document.body.classList.toggle('chording', !!c); if (!c) return;
   const lang = langOf(); $('chordTop').textContent = c.empty ? `Bar ${c.bar + 1}` : `Bar ${c.bar + 1}, ${c.sure ? 'chord' : 'fits with'}`; $('chordName').textContent = c.empty ? 'Rest' : symbol(c, lang); $('chordNotes').textContent = c.empty ? '' : c.names.map((n) => write(n, lang)).join('  '); $('chordPlay').title = c.empty ? '' : chordWords(c, lang); chordKeys(c);
 }
 function chordKeys(c) { // a small keyboard with the chord on it, right-hand fingers
@@ -652,10 +654,19 @@ function chordKeys(c) { // a small keyboard with the chord on it, right-hand fin
 }
 function tapMusic(x, y) { // which part of the music was touched
   const t = cfg.view === 'staff' ? songT + (x - inset.l - linePx) / pxps : songT + (lineY - y) / pxps; if (!pxps || t < -0.4 || t > song.len + 0.5) return;
-  const c = chordAt(Math.max(0, t + (cfg.view === 'staff' ? 0.06 : 0))); spot = { c, t0: c.t0, t1: c.t1, at: songT }; chordShown = ''; if (!cfg.chord) { cfg.chord = true; save(); }
+  const c = chordAt(Math.max(0, t + (cfg.view === 'staff' ? 0.06 : 0))); spot = { c, t0: c.t0, t1: c.t1, at: songT }; if (pin) pin = c.empty ? null : { c, keys: chordKeysUsed(c) }; chordShown = ''; if (!cfg.chord) { cfg.chord = true; save(); }
 }
-$('chordClose').onclick = () => { cfg.chord = false; spot = null; save(); };
-$('chordPlay').onclick = () => { const c = spot?.c || chordAt(Math.max(0, songT)); if (c.empty) return; muteMicUntil = performance.now() + 1700; c.midis.forEach((m, i) => { tone(m + 12, 1.1, 0.13, !cfg.touch ? EVEN : i === c.midis.length - 1 ? 0.68 : i ? 0.54 : 0.6); }); };
+$('chordClose').onclick = () => { cfg.chord = false; spot = pin = null; save(); };
+// The keys this part of the song uses for the chord, with hand and finger. Passing notes are left out.
+function chordKeysUsed(c) {
+  const all = song.notes.filter((n) => n.t < c.t1 - 0.02 && n.t + n.d > c.t0 + 0.05 && c.pcs.includes(n.midi % 12)), own = all.filter((n) => cfg.hand.includes(n.hand)), used = new Map();
+  for (const n of own.length ? own : all) if (keys.has(n.midi) && !used.has(n.midi)) used.set(n.midi, n);
+  if (!used.size) c.midis.forEach((m, i) => used.set(m + 12, { hand: 'R', f: hold(c, 'R')[i] }));
+  return used;
+}
+$('chordPlay').onclick = () => { const c = boxed; if (!c || c.empty) return; muteMicUntil = performance.now() + 1700;
+  pin = { c, keys: chordKeysUsed(c) }; spot = { c, t0: c.t0, t1: c.t1, at: songT };
+  const list = [...pin.keys.keys()].sort((a, b) => a - b); list.forEach((m, i) => { tone(m, 1.1, 0.13, !cfg.touch ? EVEN : i === list.length - 1 ? 0.68 : i ? 0.54 : 0.6); }); };
 
 // ---------- Adding songs ----------
 let reading = null;
@@ -857,5 +868,5 @@ if (window.top === window) {
 }
 
 // For the tests
-window.__piano = () => ({ screen, chord: $('chord').hidden ? null : [$('chordTop').textContent, $('chordName').textContent, $('chordNotes').textContent], tray: tray.map((p) => p.file.name), box: cfg.view === 'staff' && inkBox && isFinite(inkBox[0]) ? { ink: inkBox.map((y) => y + staffTop), top: staffTop, line: lineY, cut: low.matches && !document.body.classList.contains('quiet') && staffTop < headH - 1 } : null, songNow: songT + ((performance.now() - last) / 1000) * (cfg.speed / 100), judge: judge && { lag: judge.lag, states: judge.list.map((x) => x.state), devs: judge.devs.map(Math.round), result: { ...judge.result(), bad: judge.result().bad.size } }, count: countText(), diary: diary.log, fingers: song.notes.map((n) => n.f), stepIdx, steps: steps.length, songT, playing, wrong, ended, listening: !!stream, inputError, mode, view: cfg.view, active: micActive, loop, wrongLog, theme: [theme.bg.id, theme.skin.id], gl: gfx.ok, shaderErrors: gfx.errors, title: song.title, notes: song.notes.length, waiting: [...(steps[stepIdx]?.notes || [])], keys: [...keys].map(([m, k]) => [m, k.x + k.w / 2, lineY + (k.black ? keyH * 0.3 : keyH * 0.8)]),
+window.__piano = () => ({ screen, chord: $('chord').hidden ? null : [$('chordTop').textContent, $('chordName').textContent, $('chordNotes').textContent], pin: pin && [...pin.keys].map(([m, n]) => [m, n.hand, n.f]), tray: tray.map((p) => p.file.name), box: cfg.view === 'staff' && inkBox && isFinite(inkBox[0]) ? { ink: inkBox.map((y) => y + staffTop), top: staffTop, line: lineY, cut: low.matches && !document.body.classList.contains('quiet') && staffTop < headH - 1 } : null, songNow: songT + ((performance.now() - last) / 1000) * (cfg.speed / 100), judge: judge && { lag: judge.lag, states: judge.list.map((x) => x.state), devs: judge.devs.map(Math.round), result: { ...judge.result(), bad: judge.result().bad.size } }, count: countText(), diary: diary.log, fingers: song.notes.map((n) => n.f), stepIdx, steps: steps.length, songT, playing, wrong, ended, listening: !!stream, inputError, mode, view: cfg.view, active: micActive, loop, wrongLog, theme: [theme.bg.id, theme.skin.id], gl: gfx.ok, shaderErrors: gfx.errors, title: song.title, notes: song.notes.length, waiting: [...(steps[stepIdx]?.notes || [])], keys: [...keys].map(([m, k]) => [m, k.x + k.w / 2, lineY + (k.black ? keyH * 0.3 : keyH * 0.8)]),
   gaps: (() => { const s = [...gaps].sort((a, b) => a - b); return { mid: s[s.length >> 1], p95: s[Math.floor(s.length * 0.95)], max: s.at(-1) }; })() });
