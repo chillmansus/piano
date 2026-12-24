@@ -15,6 +15,7 @@ and waits until you play the right note.
 - **Finger numbers:** a suggested finger for every note, or the ones printed in a MusicXML file.
 - **Step by step or in time:** the song waits for you, or keeps going with a metronome and scores your timing.
 - **Path and diary:** 34 songs and exercises from easy to hard, stars, daily minutes and the bars that need work.
+- **Real piano sound:** recordings of a concert grand, tuned key by key the way a piano tuner would.
 - **Chords:** tap any part of the music to see and hear its chord.
 - **Technique exercises:** legato, slurs, staccato, trills, slides and more.
 - **Piano only:** voices, claps and bumps are turned down, and the app follows a piano that is slightly out of tune.
@@ -31,4 +32,5 @@ Songs and settings stay on the device. Sound is never recorded or sent anywhere.
 
 Tests are in `test/`. They need Node, Chrome and, for piano sounds, Windows.
 
-Music symbols come from the Leland font (SIL Open Font License). PDF files are opened with pdf.js (Apache 2.0).
+Music symbols come from the Leland font (SIL Open Font License). PDF files are opened with pdf.js (Apache 2.0). Piano sounds: Salamander Grand Piano by
+Alexander Holm ([CC BY 3.0](sounds/README.md)).

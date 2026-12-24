@@ -14,6 +14,7 @@ import { study } from './technique.js';
 import { addFingers } from './fingers.js';
 import { createJudge, beats, OVERTONES } from './timing.js';
 import { createDiary } from './diary.js';
+import { loadPiano, strike, master } from './piano.js';
 
 const $ = (id) => document.getElementById(id), all = (q) => document.querySelectorAll(q);
 const phone = matchMedia('(max-width:700px),(max-height:480px)'), low = matchMedia('(max-height:480px)');
@@ -82,33 +83,16 @@ const audio = () => {
 };
 // iPhone: play through the main speaker even when the ring switch is off
 function route() { try { if (navigator.audioSession) navigator.audioSession.type = stream || micPending ? 'play-and-record' : 'playback'; } catch { /* older iOS */ } }
-const voices = new Set();
+const voices = new Set(); let out;
 function tone(midi, dur = 0.8, vol = 0.22) {
-  const a = audio(), t = a.currentTime, f = 440 * 2 ** ((midi - 69) / 12), end = t + dur + 0.35;
-  const g = a.createGain(), lp = a.createBiquadFilter();
-  lp.type = 'lowpass';
-  lp.frequency.setValueAtTime(Math.min(9000, f * 8 + 900), t);
-  lp.frequency.exponentialRampToValueAtTime(Math.min(4000, f * 3 + 300), t + 0.7);
-  g.gain.setValueAtTime(0, t);
-  g.gain.linearRampToValueAtTime(vol, t + 0.004);
-  g.gain.setTargetAtTime(vol * 0.25, t + 0.01, 0.5);
-  g.gain.setTargetAtTime(0, t + dur, 0.07);
-  lp.connect(g).connect(a.destination);
-  const oscs = [[1, 0.7], [2, 0.32], [3, 0.16], [4, 0.09], [5, 0.05], [6, 0.03]].filter(([h]) => f * h < 10000).map(([h, amp]) => {
-    const o = a.createOscillator(), og = a.createGain();
-    o.frequency.value = f * h * Math.sqrt(1 + 0.0003 * h * h);
-    og.gain.value = amp;
-    o.connect(og).connect(lp); o.start(t); o.stop(end);
-    return o;
-  });
-  const v = { g, oscs };
-  voices.add(v);
-  oscs[0].onended = () => { voices.delete(v); g.disconnect(); };
+  const a = audio(), v = strike(a, out ||= master(a), midi, dur, vol);
+  voices.add(v); v.done = () => voices.delete(v);
 }
 function tock(at, strong) { // metronome: too short and too high to be taken for a piano
   const o = ac.createOscillator(), g = ac.createGain(), t = Math.max(ac.currentTime, at); o.type = 'triangle'; o.frequency.value = strong ? 3100 : 2300;
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(strong ? 0.4 : 0.22, t + 0.001); g.gain.exponentialRampToValueAtTime(0.001, t + 0.03); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + 0.04); o.onended = () => g.disconnect();
 }
+loadPiano(); addEventListener('online', loadPiano);
 function hush() {
   for (const v of voices) { v.g.gain.cancelScheduledValues(0); v.g.gain.setTargetAtTime(0, ac.currentTime, 0.03); }
 }
