@@ -6,7 +6,7 @@ PORT = 8765
 URL = f"http://localhost:{PORT}/"
 
 class Handler(SimpleHTTPRequestHandler):
-    extensions_map = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+    extensions_map = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
                       ".css": "text/css; charset=utf-8", ".png": "image/png",
                       ".webmanifest": "application/manifest+json", "": "application/octet-stream"}
     def end_headers(self):

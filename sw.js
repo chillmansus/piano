@@ -1,7 +1,8 @@
 // Lets the app run offline. Online it always takes the newest files; after 3 slow seconds it uses the saved ones.
-const CACHE = 'piano-9';
+const CACHE = 'piano-10';
 const ASSETS = ['./', 'style.css', 'manifest.webmanifest', 
-  ...['app', 'detector', 'songs', 'midi', 'musicxml', 'import', 'omr', 'omr-glyphs', 'omr-worker', 'scenes', 'skins', 'gfx', 'particles', 'staff', 'glyphs', 'season', 'lessons', 'technique', 'fingers', 'timing', 'diary', 'chords', 'colors', 'piano'].map((f) => `js/${f}.js`),
+  ...['app', 'detector', 'songs', 'midi', 'musicxml', 'import', 'omr', 'omr-glyphs', 'omr-worker', 'scenes', 'skins', 'gfx', 'particles', 'staff', 'glyphs', 'season', 'lessons', 'technique', 'fingers', 'timing', 'diary', 'chords', 'colors', 'piano', 'touch'].map((f) => `js/${f}.js`),
+  ...['pdf.min.mjs', 'pdf.worker.min.mjs'].map((f) => `lib/pdfjs-4.10.38/${f}`),
   ...Array.from({ length: 30 }, (_, i) => `sounds/${21 + i * 3}.mp3`),
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
@@ -16,7 +17,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  if (req.url.includes('/sounds/')) { e.respondWith(caches.match(req).then((r) => r || fetch(req))); return; } // these never change
+  if (/\/(sounds|lib)\//.test(req.url)) { e.respondWith(caches.match(req).then((r) => r || fetch(req))); return; } // these never change
   const key = req.mode === 'navigate' ? './' : req;
   const net = fetch(req, req.mode === 'navigate' ? {} : { cache: 'no-cache' }).then(async (res) => {
     if (res.ok) await (await caches.open(CACHE)).put(key, res.clone());

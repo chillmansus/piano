@@ -1,4 +1,5 @@
 // The piano you hear: 30 notes of a real concert grand, one for every three keys. See sounds/README.md.
+import { PLAIN } from './touch.js';
 const FIRST = 21, STEP = 3, LAST = 108;
 // How far each recording was from equal temperament, in cents, and where a well tuned piano has that key.
 // Strings are a little stiff, so real pianos are tuned slightly low in the bass and slightly high in the treble.
@@ -33,10 +34,16 @@ export function loadPiano() {
   return (loading ||= Promise.all([one(), one(), one(), one()]).then(() => { loading = null; }));
 }
 
-// Plays on ac into out. Returns { g, done } so the sound can be faded early.
-export function strike(ac, out, midi, dur, vol, t = ac.currentTime) {
+// A harder touch is louder and also brighter. Measured on the same piano played from very soft to very loud.
+export function colour(midi, force) {
+  const db = 20 * (force - PLAIN), at = midi < 66 ? 6 : midi > 84 ? 2.5 : 6 - ((midi - 66) / 18) * 3.5;
+  return { gain: 10 ** (db / 20), from: Math.min(9000, Math.max(600, pitchOf(midi) * at)), bright: Math.max(-7, Math.min(midi > 72 ? 3 : 4.5, db * 0.75)) };
+}
+// Plays on ac into out. force: 0 to 1, see touch.js. Returns { g, done } so the sound can be faded early.
+export function strike(ac, out, midi, dur, vol, force = PLAIN, t = ac.currentTime) {
+  const c = colour(midi, force); vol *= c.gain;
   const g = ac.createGain(), s = sampleFor(midi), got = bank[s.i], off = t + dur;
-  g.connect(out);
+  if (Math.abs(c.bright) < 0.4) g.connect(out); else { const s = ac.createBiquadFilter(); s.type = 'highshelf'; s.frequency.value = c.from; s.gain.value = c.bright; g.connect(s).connect(out); }
   let last;
   if (got) {
     last = ac.createBufferSource(); last.buffer = got.b; last.playbackRate.value = s.rate; last.connect(g);

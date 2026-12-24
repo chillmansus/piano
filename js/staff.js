@@ -86,15 +86,17 @@ export function engrave(song) {
   const per = bars.slice(1).map((b, i) => { const l = b - bars[i]; return Math.max(1, Math.round(l < 1.9 || beat === 1.5 || Math.abs(l - Math.round(l)) > 0.1 ? l * 2 : l)); });
   // how far the music and its labels reach above the top line and below the bottom line, in staff spaces
   let above = 2.6, below = 3; for (const c of chords) if (c.heads) { if (c.s) below = Math.max(below, (TOP[1] - 8 - c.heads[0].step) / 2 + (c.up ? 1.9 : 5)); else above = Math.max(above, (c.heads.at(-1).step - TOP[0]) / 2 + (c.up ? 4.4 : 1.2)); }
-  return { key, slurs, per, above, below, bars: bars.map((q) => time(q)), chords, tight: gaps[Math.floor(gaps.length * 0.12)] || 0.5, long: Math.max(0, ...chords.map((c) => (c.l || 0) * spq)) + 1 };
+  const signs = (song.signs || []).map((x) => ({ s: x.s, t: time(x.q) }));
+  return { key, signs, slurs, per, above, below, bars: bars.map((q) => time(q)), chords, tight: gaps[Math.floor(gaps.length * 0.12)] || 0.5, long: Math.max(0, ...chords.map((c) => (c.l || 0) * spq)) + 1 };
 }
 
+const SIGN = { p: ['E520', 317], m: ['E521', 374], f: ['E522', 334] };
 const paths = {};
 const outline = (k) => (paths[k] ??= new Path2D(OUTLINES[k]));
 const INK = { light: { paper: 'rgba(250,246,236,.94)', solid: '#faf6ec', ink: '#1b1a1e', line: '#8d8779', R: '#c2410c', L: '#1d5fbf', good: '#0f8a4a', bad: '#b3261e' }, dark: { paper: 'rgba(9,12,18,.72)', solid: '#0b0f16', ink: '#f2f0ea', line: '#7c8494', R: '#ffb54a', L: '#6fb8ff', good: '#62e39a', bad: '#ff8a7c' } };
 
 // state(note) says 'next', 'hit', 'past', 'off' (other hand) or ''.
-export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR, bleed = 0, rows = 2, band = null, own = null }) { // rows: lines of labels, names and fingers
+export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR, bleed = 0, rows = 2, band = null, own = null, flow = null }) { // rows: lines of labels, names and fingers
   const extra = rows ? 1.2 + 1.55 * (rows - 1) : -0.6, up = e.above + extra, dn = e.below + extra - 0.8, tall = 14 + up + dn;
   const c = { ...(INK[paper] || INK.light), ...own }, sp = Math.max(3.6, Math.min(13, H / (tall + 1), W / 32)), y0 = Math.round((H - tall * sp) / 2 + up * sp), tops = [y0, y0 + 10 * sp];
   const pps = Math.max(80, Math.min(sp * 26, (2.5 * sp) / e.tight)), keyW = Math.abs(e.key) * sp, leftW = Math.round(sp * 4.6 + keyW), px = Math.round(Math.max(leftW + sp * 4, W * 0.26));
@@ -109,6 +111,10 @@ export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR
   g.save(); const grad = g.createLinearGradient(px - sp * 2.4, 0, px + sp * 2.4, 0); grad.addColorStop(0, 'transparent'); grad.addColorStop(0.5, glowR); grad.addColorStop(1, 'transparent');
   g.globalAlpha = paper === 'dark' ? 0.3 : 0.24; g.fillStyle = grad; g.fillRect(px - sp * 2.4, pt, sp * 4.8, pb - pt); g.restore();
   if (band) { const a = Math.max(leftW, X(band[0]) - sp * 1.5), b = X(band[1]) - sp * 1.5; if (b > a) { g.save(); g.globalAlpha = 0.2; g.fillStyle = glowR; g.fillRect(a, pt, b - a, pb - pt); g.restore(); } }
+  if (flow) { // how loud the music is, as a band between the hands
+    const pts = flow.filter((f, i) => X((flow[i + 1] || f).t) > leftW - 40 && X((flow[i - 1] || f).t) < W + 40), mid = y0 + 7 * sp, half = (p) => sp * (0.08 + 1.05 * Math.max(0, Math.min(1, (p - 0.3) / 0.6)) ** 1.3);
+    if (pts.length > 1) { g.save(); g.globalAlpha = paper === 'dark' ? 0.26 : 0.2; g.fillStyle = glowR; g.beginPath(); for (const d of [-1, 1]) { const row = d < 0 ? pts : [...pts].reverse(); row.forEach((f, i) => { const x = X(f.t), y = mid + d * half(f.p); if (!i) { if (d < 0) g.moveTo(x, y); else g.lineTo(x, y); return; } const o = row[i - 1], ox = X(o.t), oy = mid + d * half(o.p), c = (x + ox) / 2; g.bezierCurveTo(c, oy, c, y, x, y); }); } g.fill(); g.restore(); }
+  }
   const hw = 1.3 * sp, spots = [];
   const beams = new Set();
   const colorOf = (h) => { const s = state(h.n); return s === 'hit' || (s === 'past' && !h.tiedFrom) ? c.good : s === 'miss' ? c.bad : s === 'next' ? c[h.n.hand] : c.ink; };
@@ -162,6 +168,7 @@ export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR
     for (let n = 1; n < 3; n++) L.forEach((ch, i) => { const deep = (k) => L[k] && L[k].base < 0.5 / n + 0.01 - (n > 1 ? 0.1 : 0) && L[k].base <= 0.5 / 2 ** n + 0.001; if (!deep(i)) return; if (deep(i + 1)) bar(xs[i] - 0.7, xs[i + 1] + 0.7, n); else if (!deep(i - 1)) bar(i ? xs[i] - sp * 1.1 : xs[i], i ? xs[i] : xs[i] + sp * 1.1, n); });
     g.globalAlpha = 1;
   }
+  for (const m of e.signs) { let x = X(m.t) - hw / 2; if (x < -sp * 6 || x > W) continue; for (const ch of m.s) { glyph(SIGN[ch][0], x, y0 + 7.4 * sp, c.ink); x += (SIGN[ch][1] / 250) * sp; } }
   g.strokeStyle = c.ink; g.lineWidth = sp * 0.16;
   for (const v of e.slurs) {
     const xa = X(v.a.t), xb = X(v.b.t); if (xb < 0 || xa > W) continue; const under = v.a.up && v.b.up, d = under ? 1 : -1, y = (ch) => Y(v.s, under ? ch.heads[0].step : ch.heads.at(-1).step) + d * (ch.up === under ? 1 : 4.1) * sp;

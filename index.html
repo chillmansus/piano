@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, viewport-fit=cover">
 <title>Piano</title>
 <meta name="description" content="Learn piano with falling notes or gliding sheet music. The app listens and waits until you play the right note.">
@@ -164,6 +166,8 @@
     <p class="hint">1 is the thumb and 5 is the little finger. The numbers are suggestions, so change them if your hand prefers it.</p>
     <label class="check"><input id="chordOn" type="checkbox" role="switch"> Show the chord box</label>
     <p class="hint">You can also tap any part of the music to see its chord. Tap the box to hear it.</p>
+    <label class="check"><input id="touch" type="checkbox" role="switch"> Loud and soft notes</label>
+    <p class="hint">The app plays with a musician's touch. Wide, bright notes are strong and narrow ones are soft. On the sheet, the band between the hands grows with the music.</p>
     <label class="check"><input id="hints" type="checkbox" role="switch"> Show technique names while playing</label>
     <label class="check"><input id="lenient" type="checkbox" role="switch"> In chords of 3 or more, one note may be missed</label>
     <label class="check"><input id="full" type="checkbox" role="switch"> Always show all 88 keys</label>

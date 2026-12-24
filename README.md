@@ -9,13 +9,15 @@ and waits until you play the right note.
 - **Two views:** falling notes, or a grand staff that moves sideways.
 - **Add sheet music:** photos, scans, PDF, MusicXML or MIDI files become a song you can play. Long pieces can be put
   together from many photos. Reading pictures is
-  not perfect, so listen once and compare ([how well it reads](test/RESULTS.md)). Opening a PDF needs the internet.
+  not perfect, so listen once and compare ([how well it reads](test/RESULTS.md)).
 - **Colors:** the Themes button has 100 backgrounds, 100 note styles, and your own colors for each hand.
 - **Song notes:** key, time, style, and the techniques in the song with the bars they are in.
 - **Finger numbers:** a suggested finger for every note, or the ones printed in a MusicXML file.
 - **Step by step or in time:** the song waits for you, or keeps going with a metronome and scores your timing.
 - **Path and diary:** 34 songs and exercises from easy to hard, stars, daily minutes and the bars that need work.
 - **Real piano sound:** recordings of a concert grand, tuned key by key the way a piano tuner would.
+- **Loud and soft:** the app plays with a musician's touch and shows it: strong notes are wide and bright, soft ones narrow.
+  MIDI velocities and written marks (p, mf, f, accents, wedges) are followed; other songs get natural phrasing.
 - **Chords:** tap any part of the music to see and hear its chord.
 - **Technique exercises:** legato, slurs, staccato, trills, slides and more.
 - **Piano only:** voices, claps and bumps are turned down, and the app follows a piano that is slightly out of tune.
@@ -25,7 +27,8 @@ and waits until you play the right note.
 - **iPhone:** open the link in Safari, tap Share, then Add to Home Screen.
 - **Android:** open the link in Chrome, then tap Install the app.
 
-Songs and settings stay on the device. Sound is never recorded or sent anywhere.
+Songs and settings stay on the device. Sound is never recorded or sent anywhere. The app loads no code from other sites, and
+the page's security policy blocks it.
 
 ## Run it on a computer
 `python serve.py`, then open http://localhost:8765. No build step.
