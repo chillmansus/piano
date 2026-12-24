@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#111;color:#ddd;font:11px sans-serif}#g{display:grid;grid-template-columns:repeat(10,1fr);gap:3px}canvas{width:100%;display:block}</style><div id="g"></div>
+<script type="module">
+import { createGfx } from '../js/gfx.js'; import { BACKGROUNDS } from '../js/scenes.js'; import { SKINS } from '../js/skins.js';
+const q = new URLSearchParams(location.search), list = q.get('k') === 'skins' ? SKINS : BACKGROUNDS, g = createGfx(document.createElement('canvas')), bad = [];
+const t0 = performance.now();
+for (const x of list) { const d = document.createElement('div'), c = document.createElement('canvas'); c.width = +(q.get('w') || 256); c.height = +(q.get('h') || 160); const ok = g.ok && g.thumb(c, { [q.get('k') === 'skins' ? 'skin' : 'bg']: x, t: +(q.get('t') || 7) }); if (!ok) bad.push(x.id); d.append(c, x.name); document.getElementById('g').append(d); }
+window.done = { ok: g.ok, ms: Math.round(performance.now() - t0), bad, errors: [...new Set(g.errors || [])] };
+</script>
