@@ -253,7 +253,7 @@ function burst(m, at) {
   pulse = 1; if (!cfg.burst || document.hidden) return;
   const k = keys.get(m); if (!k) return; const [main, accent] = ink[isLeft(m) ? 'L' : 'R'];
   const spot = cfg.view === 'staff' && mode !== 'free' && !previewing() && spots.find((s) => s.n.midi === m && Math.abs(s.n.t - (at ?? songT)) < 0.06);
-  if (spot) bits.burst(theme.skin.hit, spot.x + inset.l, spot.y + topH, 18, main, accent); else bits.burst(theme.skin.hit, k.x + k.w / 2, lineY, Math.max(14, k.w), main, accent);
+  if (spot) bits.burst(theme.skin.hit, spot.x + inset.l, spot.y + staffTop, 18, main, accent); else bits.burst(theme.skin.hit, k.x + k.w / 2, lineY, Math.max(14, k.w), main, accent);
 }
 
 // ---------- The song and its steps ----------
@@ -389,12 +389,13 @@ function countText() { // the beat to say aloud before the first note
 function burstNote(n) {
   pulse = 1; const k = keys.get(n.midi); if (!cfg.burst || !k) return;
   const spot = cfg.view === 'staff' && !previewing() && spots.find((s) => s.n === n);
-  if (spot) bits.burst(theme.skin.hit, spot.x + inset.l, spot.y + topH, 18, ...ink[n.hand]); else bits.burst(theme.skin.hit, k.x + k.w / 2, lineY, Math.max(14, k.w), ...ink[n.hand]);
+  if (spot) bits.burst(theme.skin.hit, spot.x + inset.l, spot.y + staffTop, 18, ...ink[n.hand]); else bits.burst(theme.skin.hit, k.x + k.w / 2, lineY, Math.max(14, k.w), ...ink[n.hand]);
 }
 
 // ---------- Drawing ----------
 const cv = $('stage'), g = cv.getContext('2d'), rr = (x, y, w, h, r) => { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); };
 let W = 0, H = 0, keyH = 0, lineY = 0, topH = 0, keys = new Map(), lo = 21, hi = 108, inset = { t: 0, r: 0, b: 0, l: 0 }, spots = [], pvT = 0, pvAt = 0;
+let staffTop = 0, headH = 0, inkBox = null; // the sheet makes room for the buttons while they show
 const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)'; document.body.append(probe);
 const previewing = () => screen === 'home' && $('themes').open; // the theme picker shows falling notes behind it
 function layout() {
@@ -412,8 +413,9 @@ function layout() {
     if (isBlack(hi)) hi++; if (isBlack(lo)) lo--;
   }
   let whites = 0; for (let m = lo; m <= hi; m++) if (!isBlack(m)) whites++;
-  const w = (W - inset.l - inset.r) / whites; keyH = Math.min(190, Math.max(86, H * (cfg.view === 'staff' && mode !== 'free' ? 0.22 : 0.26))) + inset.b * 0.7; lineY = H - keyH;
-  topH = low.matches ? inset.t : $('top').getBoundingClientRect().height || 0;
+  const w = (W - inset.l - inset.r) / whites; keyH = Math.min(190, Math.max(low.matches && cfg.view === 'staff' && mode !== 'free' ? 72 : 86, H * (cfg.view === 'staff' && mode !== 'free' ? 0.22 : 0.26))) + inset.b * 0.7; lineY = H - keyH;
+  headH = $('top').offsetHeight || 0; topH = low.matches ? inset.t : headH; staffTop = low.matches && !document.body.classList.contains('quiet') ? headH : topH;
+  document.documentElement.style.setProperty('--keys', `${keyH}px`);
   keys = new Map(); let x = inset.l;
   for (let m = lo; m <= hi; m++) { if (isBlack(m)) keys.set(m, { x: x - w * 0.3, w: w * 0.6, black: true }); else { keys.set(m, { x, w, black: false }); x += w; } }
   if (gfx.ok) gfx.resize(W, H, Math.min(dpr, W * H > 1.6e6 ? 1.25 : 2), screen === 'home' && !previewing() ? H : lineY);
@@ -470,7 +472,7 @@ function drawKeys(now, wait, atLine) {
     const c = lit.get(m), gr = g.createLinearGradient(0, lineY, 0, H); gr.addColorStop(0, c || '#d9d5cb'); gr.addColorStop(0.12, c || '#f3f0e8'); gr.addColorStop(1, c || '#fdfcf8');
     g.fillStyle = gr; rr(k.x + 0.6, lineY, k.w - 1.2, keyH - 2, [0, 0, 5, 5]); g.fill();
     label(nameOf(m) + (m % 12 === 0 && cfg.names !== 'off' ? m / 12 - 1 : ''), k.x + k.w / 2, H - 11 - inset.b * 0.7, k.w, c ? INK : '#6a6b70', 14);
-    if (cfg.fingers && nums.get(m)) badge(nums.get(m), k.x + k.w / 2, H - 37 - inset.b * 0.7, Math.min(12, Math.max(8, k.w * 0.4)));
+    if (cfg.fingers && nums.get(m)) { const r = keyH - inset.b * 0.7 < 110 ? 7 : Math.min(12, Math.max(8, k.w * 0.4)); badge(nums.get(m), k.x + k.w / 2, H - 23 - r * 1.15 - inset.b * 0.7, r); };
   }
   for (const [m, k] of keys) {
     if (!k.black) continue;
@@ -496,8 +498,9 @@ function draw(now, dt) {
   }
   if (home) return;
   if (staff) {
-    score(); g.save(); g.beginPath(); g.rect(0, 0, W, lineY); g.clip(); g.translate(inset.l, topH);
-    ({ spots } = drawStaff(g, sheet, { W: W - inset.l, H: lineY - topH, bleed: inset.l, songT, paper: cfg.paper, glowR: C.R, state: (n) => (!cfg.hand.includes(n.hand) ? 'off' : judge?.of.has(n) ? ((s) => (s === 'missed' ? 'miss' : s === 'unsure' ? 'past' : s ? 'hit' : Math.abs(n.t - songT) < 0.12 ? 'next' : ''))(judge.of.get(n).state) : wait ? (n.t < wait.t - 0.04 ? 'past' : Math.abs(n.t - wait.t) < 0.04 ? (hits.has(n.midi) ? 'hit' : 'next') : '') : mode === 'demo' ? (n.t + n.d <= songT ? 'past' : n.t <= songT ? 'next' : '') : 'past'),
+    const goal = low.matches && !document.body.classList.contains('quiet') ? headH : topH; staffTop += (goal - staffTop) * Math.min(1, dt * 9); if (Math.abs(goal - staffTop) < 0.5) staffTop = goal;
+    score(); g.save(); g.beginPath(); g.rect(0, 0, W, lineY); g.clip(); g.translate(inset.l, staffTop);
+    ({ spots, ink: inkBox } = drawStaff(g, sheet, { W: W - inset.l, H: lineY - staffTop, bleed: inset.l, rows: (cfg.names !== 'off') + cfg.fingers, songT, paper: cfg.paper, glowR: C.R, state: (n) => (!cfg.hand.includes(n.hand) ? 'off' : judge?.of.has(n) ? ((s) => (s === 'missed' ? 'miss' : s === 'unsure' ? 'past' : s ? 'hit' : Math.abs(n.t - songT) < 0.12 ? 'next' : ''))(judge.of.get(n).state) : wait ? (n.t < wait.t - 0.04 ? 'past' : Math.abs(n.t - wait.t) < 0.04 ? (hits.has(n.midi) ? 'hit' : 'next') : '') : mode === 'demo' ? (n.t + n.d <= songT ? 'past' : n.t <= songT ? 'next' : '') : 'past'),
       finger: (heads) => (cfg.fingers ? heads.filter((h) => !h.tiedFrom && h.n.f).map((h) => h.n.f).join(' ') : ''), name: (heads) => (cfg.names === 'off' ? '' : heads.map((h) => nameOf(h.n.midi)).join(' ')) }));
     g.restore();
   } else {
@@ -771,7 +774,9 @@ if (history.state?.piano) history.replaceState(null, '');
 cfg.lag = { mic: 90, midi: 10, none: 0, ...cfg.lag };
 for (const [id, n] of Object.entries(cfg.best)) if (!diary.log.items[id] && find(id)) diary.finish(id, { wrong: n, notes: find(id).notes.length }, 1); // results from before the diary
 applyTheme(); loadSong(SONGS[0]); showSpeed(); press('hand', cfg.hand); press('mode', cfg.mode); showInputRows(); showSource(); showView(); shelf();
-new ResizeObserver(layout).observe(cv); new ResizeObserver(layout).observe($('top')); layout();
+new ResizeObserver(layout).observe(cv); new ResizeObserver(layout).observe($('top')); new ResizeObserver(layout).observe(probe, { box: 'border-box' }); layout();
+// phones report the new size and the notch a little after they are turned
+for (const [who, what] of [[window, 'resize'], [window, 'orientationchange'], [window.screen.orientation, 'change'], [window.visualViewport, 'resize']]) who?.addEventListener(what, () => { layout(); for (const ms of [120, 400, 900]) setTimeout(layout, ms); });
 requestAnimationFrame(frame);
 
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -786,5 +791,5 @@ if (window.top === window) {
 }
 
 // For the tests
-window.__piano = () => ({ screen, songNow: songT + ((performance.now() - last) / 1000) * (cfg.speed / 100), judge: judge && { lag: judge.lag, states: judge.list.map((x) => x.state), devs: judge.devs.map(Math.round), result: { ...judge.result(), bad: judge.result().bad.size } }, count: countText(), diary: diary.log, fingers: song.notes.map((n) => n.f), stepIdx, steps: steps.length, songT, playing, wrong, ended, listening: !!stream, inputError, mode, view: cfg.view, active: micActive, loop, wrongLog, theme: [theme.bg.id, theme.skin.id], gl: gfx.ok, shaderErrors: gfx.errors, title: song.title, notes: song.notes.length, waiting: [...(steps[stepIdx]?.notes || [])], keys: [...keys].map(([m, k]) => [m, k.x + k.w / 2, lineY + (k.black ? keyH * 0.3 : keyH * 0.8)]),
+window.__piano = () => ({ screen, box: cfg.view === 'staff' && inkBox && isFinite(inkBox[0]) ? { ink: inkBox.map((y) => y + staffTop), top: staffTop, line: lineY, cut: low.matches && !document.body.classList.contains('quiet') && staffTop < headH - 1 } : null, songNow: songT + ((performance.now() - last) / 1000) * (cfg.speed / 100), judge: judge && { lag: judge.lag, states: judge.list.map((x) => x.state), devs: judge.devs.map(Math.round), result: { ...judge.result(), bad: judge.result().bad.size } }, count: countText(), diary: diary.log, fingers: song.notes.map((n) => n.f), stepIdx, steps: steps.length, songT, playing, wrong, ended, listening: !!stream, inputError, mode, view: cfg.view, active: micActive, loop, wrongLog, theme: [theme.bg.id, theme.skin.id], gl: gfx.ok, shaderErrors: gfx.errors, title: song.title, notes: song.notes.length, waiting: [...(steps[stepIdx]?.notes || [])], keys: [...keys].map(([m, k]) => [m, k.x + k.w / 2, lineY + (k.black ? keyH * 0.3 : keyH * 0.8)]),
   gaps: (() => { const s = [...gaps].sort((a, b) => a - b); return { mid: s[s.length >> 1], p95: s[Math.floor(s.length * 0.95)], max: s.at(-1) }; })() });

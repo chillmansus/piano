@@ -84,7 +84,9 @@ export function engrave(song) {
   const gaps = pairs.slice(1).map((p, i) => p[1] - pairs[i][1]).filter((g) => g > 0.03).sort((x, y) => x - y);
   // counts in each bar: quarters, or eighths in short and uneven bars and where notes come in threes
   const per = bars.slice(1).map((b, i) => { const l = b - bars[i]; return Math.max(1, Math.round(l < 1.9 || beat === 1.5 || Math.abs(l - Math.round(l)) > 0.1 ? l * 2 : l)); });
-  return { key, slurs, per, bars: bars.map((q) => time(q)), chords, tight: gaps[Math.floor(gaps.length * 0.12)] || 0.5, long: Math.max(0, ...chords.map((c) => (c.l || 0) * spq)) + 1 };
+  // how far the music and its labels reach above the top line and below the bottom line, in staff spaces
+  let above = 2.6, below = 3; for (const c of chords) if (c.heads) { if (c.s) below = Math.max(below, (TOP[1] - 8 - c.heads[0].step) / 2 + (c.up ? 1.9 : 5)); else above = Math.max(above, (c.heads.at(-1).step - TOP[0]) / 2 + (c.up ? 4.4 : 1.2)); }
+  return { key, slurs, per, above, below, bars: bars.map((q) => time(q)), chords, tight: gaps[Math.floor(gaps.length * 0.12)] || 0.5, long: Math.max(0, ...chords.map((c) => (c.l || 0) * spq)) + 1 };
 }
 
 const paths = {};
@@ -92,12 +94,13 @@ const outline = (k) => (paths[k] ??= new Path2D(OUTLINES[k]));
 const INK = { light: { paper: 'rgba(250,246,236,.94)', solid: '#faf6ec', ink: '#1b1a1e', line: '#8d8779', R: '#c2410c', L: '#1d5fbf', good: '#0f8a4a', bad: '#b3261e' }, dark: { paper: 'rgba(9,12,18,.72)', solid: '#0b0f16', ink: '#f2f0ea', line: '#7c8494', R: '#ffb54a', L: '#6fb8ff', good: '#62e39a', bad: '#ff8a7c' } };
 
 // state(note) says 'next', 'hit', 'past', 'off' (other hand) or ''.
-export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR, bleed = 0 }) {
-  const c = INK[paper] || INK.light, sp = Math.max(5.5, Math.min(13, H / 27, W / 32)), y0 = Math.round(H / 2 - 7 * sp), tops = [y0, y0 + 10 * sp];
+export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR, bleed = 0, rows = 2 }) { // rows: lines of labels, names and fingers
+  const extra = rows ? 1.2 + 1.55 * (rows - 1) : -0.6, up = e.above + extra, dn = e.below + extra - 0.8, tall = 14 + up + dn;
+  const c = INK[paper] || INK.light, sp = Math.max(3.6, Math.min(13, H / (tall + 1), W / 32)), y0 = Math.round((H - tall * sp) / 2 + up * sp), tops = [y0, y0 + 10 * sp];
   const pps = Math.max(80, Math.min(sp * 26, (2.5 * sp) / e.tight)), keyW = Math.abs(e.key) * sp, leftW = Math.round(sp * 4.6 + keyW), px = Math.round(Math.max(leftW + sp * 4, W * 0.26));
   const X = (t) => px + (t - songT) * pps, Y = (s, step) => tops[s] + ((TOP[s] - step) * sp) / 2;
   const glyph = (k, x, y, color, scale = 1) => { const f = (sp / 250) * scale; g.save(); g.translate(x, y); g.scale(f, -f); g.fillStyle = color; g.fill(outline(k)); g.restore(); };
-  const pt = y0 - 6.2 * sp, pb = tops[1] + 10.4 * sp;
+  const pt = y0 - (up + 0.5) * sp, pb = tops[1] + (4 + dn + 0.5) * sp, ink = [Infinity, -Infinity], mark = (a, b) => { ink[0] = Math.min(ink[0], a); ink[1] = Math.max(ink[1], b); };
   g.fillStyle = c.paper; g.fillRect(-bleed, pt, W + bleed, pb - pt);
   g.fillStyle = c.line; for (const t of tops) for (let i = 0; i < 5; i++) g.fillRect(0, Math.round(t + i * sp), W, 1);
   const bottom = tops[1] + 4 * sp;
@@ -130,20 +133,20 @@ export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR
       if (ch.dot) { g.fillStyle = col; g.beginPath(); g.arc(x + hw * 0.95 + (side && ch.up ? hw : 0), y - (h.step % 2 === TL % 2 ? sp / 2 : 0), sp * 0.2, 0, 7); g.fill(); }
       if (h.tiedFrom) { const xa = X(h.tiedFrom.tiedFrom ? ch.t : h.n.t) + hw * 0.6, xb = x - hw * 0.6, d = ch.up ? 1 : -1; if (xb > xa) { g.strokeStyle = c.ink; g.lineWidth = sp * 0.14; g.beginPath(); g.moveTo(xa, y + d * sp * 0.6); g.quadraticCurveTo((xa + xb) / 2, y + d * sp * 1.6, xb, y + d * sp * 0.6); g.stroke(); } }
       if (h.n.m?.includes('.') && h === (ch.up ? low : top)) { g.fillStyle = col; g.beginPath(); g.arc(x, y + (ch.up ? 1.15 : -1.15) * sp, sp * 0.2, 0, 7); g.fill(); }
-      if (!h.tiedFrom) spots.push({ n: h.n, x, y });
+      mark(y - sp / 2, y + sp / 2); if (!h.tiedFrom) spots.push({ n: h.n, x, y });
     }
     if (ch.base < 4) {
       const sx = ch.up ? x + hw / 2 - 0.6 : x - hw / 2 + 0.6, start = Y(ch.s, ch.up ? low.step : top.step), far = ch.up ? top.step : low.step; g.fillStyle = main;
       if (ch.beam) beams.add(ch.beam);
       else {
         let end = Y(ch.s, far) + (ch.up ? -3.5 : 3.5) * sp; const mid = tops[ch.s] + 2 * sp; if (ch.up ? end > mid : end < mid) end = mid;
-        g.fillRect(sx - 0.7, Math.min(start, end), 1.4, Math.abs(end - start));
+        mark(end, end); g.fillRect(sx - 0.7, Math.min(start, end), 1.4, Math.abs(end - start));
         if (ch.base < 1) glyph(ch.base >= 0.5 ? (ch.up ? 'E240' : 'E241') : ch.up ? 'E242' : 'E243', sx - 0.5, end, main);
       }
     }
     const nums = ch.heads.some((h) => !h.tiedFrom) ? finger(ch.heads) : '', out = ch.s ? 1 : -1, edge = ch.s ? Math.max(bottom + 3 * sp, Y(1, low.step) + (ch.up ? 1.9 : 5) * sp) : Math.min(y0 - 2.6 * sp, Y(0, top.step) - (ch.up ? 4.4 : 1.2) * sp);
-    if (nums) { g.fillStyle = c.ink; g.font = `600 ${Math.round(sp * 1.3)}px system-ui,sans-serif`; g.textAlign = 'center'; g.fillText(nums, x, edge); }
-    const tag = name(ch.heads); if (tag && ch.heads.some((h) => !h.tiedFrom)) { g.fillStyle = main; g.font = `700 ${Math.round(sp * 1.35)}px ui-rounded,system-ui,sans-serif`; g.textAlign = 'center'; g.fillText(tag, x, edge + (nums ? out * 1.55 * sp : 0)); }
+    if (nums) { g.fillStyle = c.ink; g.font = `600 ${Math.round(sp * 1.3)}px system-ui,sans-serif`; g.textAlign = 'center'; g.fillText(nums, x, edge); mark(edge - sp, edge); }
+    const tag = name(ch.heads); if (tag && ch.heads.some((h) => !h.tiedFrom)) { g.fillStyle = main; g.font = `700 ${Math.round(sp * 1.35)}px ui-rounded,system-ui,sans-serif`; g.textAlign = 'center'; const ty = edge + (nums ? out * 1.55 * sp : 0); g.fillText(tag, x, ty); mark(ty - sp, ty); }
     g.globalAlpha = 1;
   }
   for (const b of beams) {
@@ -170,5 +173,5 @@ export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR
   g.fillStyle = c.ink; g.fillRect(0, y0, 2.5, bottom - y0 + 1);
   glyph('E050', sp * 0.9, tops[0] + 3 * sp, c.ink); glyph('E062', sp * 0.9, tops[1] + sp, c.ink);
   for (let i = 0; i < Math.abs(e.key); i++) { const o = (e.key > 0 ? [0, 3, -1, 2, 5, 1, 4] : [4, 1, 5, 2, 6, 3, 7])[i]; for (const s of [0, 1]) glyph(e.key > 0 ? 'E262' : 'E260', sp * (4.1 + i), tops[s] + ((o + s * 2) * sp) / 2, c.ink); }
-  return { px, spots, sp };
+  return { ink, px, spots, sp };
 }
