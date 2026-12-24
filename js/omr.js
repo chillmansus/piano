@@ -211,6 +211,29 @@ export function shapeIn(sym, xa, xb, ya, yb, S) {
   for (let y = ya; y < yb; y++) for (let x = xa; x <= xb; x++) if (sym(x, y)) { o.n++; if (x < o.x0) o.x0 = x; if (x > o.x1) o.x1 = x; if (y < o.y0) o.y0 = y; if (y > o.y1) o.y1 = y; }
   return o.n < 0.15 * S * S ? null : { ...o, w: (o.x1 - o.x0 + 1) / S, h: (o.y1 - o.y0 + 1) / S, f: features((x, y) => sym(x, y) && y >= ya && y < yb, o, S) };
 }
+// the same shape in 2x7 blocks
+function rough(g) { if (!g.r) { g.r = new Float32Array(14); for (let j = 0; j < FH; j++) for (let i = 0; i < FW; i++) g.r[(j >> 1) * 2 + (i >> 2)] += g.f[j * FW + i] / 72; } return g.r; }
+// A small clef in the middle of a line that touches a note or a bar line: slide the clef shapes over every big lump,
+// cut out what fits (so its ink does not become notes) and return the clefs
+function gluedClefs(r, w, { comps, at }, s, S) {
+  const found = [];
+  for (const c of comps) {
+    const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1; if (cw < 2.5 * S || cw > 16 * S || ch < 2.7 * S || c.x0 < s.x0 + 4 * S) continue;
+    const I = new Int32Array((cw + 1) * (ch + 1)), sum = (xa, ya, xb, yb) => I[yb * (cw + 1) + xb] - I[ya * (cw + 1) + xb] - I[yb * (cw + 1) + xa] + I[ya * (cw + 1) + xa];
+    for (let y = 0; y < ch; y++) { let n = 0; for (let x = 0; x < cw; x++) { if (at(c.x0 + x, c.y0 + y) === c.id) n++; I[(y + 1) * (cw + 1) + x + 1] = I[y * (cw + 1) + x + 1] + n; } }
+    let best = null, top = 6.5; GLYPHS.forEach((g, gi) => { if ((g.c !== 'G' && g.c !== 'F') || gi % 3) return;
+      for (const z of [0.67, 0.73, 0.79]) { const gw = g.w * z * S, gh = g.h * z * S; if (gw > cw + 1 || gh > ch + 0.3 * S) continue;
+        for (let x = 0; x + gw <= cw + 1; x += 2) for (let dy = -0.24 * S; dy <= 0.25 * S; dy += 0.16 * S) {
+          const ya = s.top(c.x0 + x) + (g.c === 'G' ? 2.45 : 1.65) * S + dy - gh / 2 - c.y0, cell = (i, j, ni, nj) => { const p = Math.max(0, Math.round(x + (i * gw) / ni)), q = Math.min(cw, Math.max(p + 1, Math.round(x + ((i + 1) * gw) / ni))), u = Math.min(ch, Math.max(0, Math.round(ya + (j * gh) / nj))), v = Math.min(ch, Math.max(0, Math.round(ya + ((j + 1) * gh) / nj))); return q > p && v > u ? sum(p, u, q, v) / ((q - p) * (v - u)) : 0; };
+          let d = 0; for (let j = 0; j < 7 && d < top * 1.3; j++) for (let i = 0; i < 2; i++) d += 8 * (cell(i, j, 2, 7) - rough(g)[j * 2 + i]) ** 2; if (d >= top * 1.3) continue;
+          d = 0; for (let j = 0; j < FH && d < top; j++) for (let i = 0; i < FW; i++) d += (cell(i, j, FW, FH) - g.f[j * FW + i] / 9) ** 2;
+          if (d < top) { top = d; best = { c: g.c, x0: Math.round(c.x0 + x), x1: Math.round(c.x0 + x + gw), y0: Math.round(c.y0 + ya), y1: Math.round(c.y0 + ya + gh), d }; } } } });
+
+    if (!best) continue; for (let y = best.y0; y <= best.y1; y++) for (let x = best.x0; x <= best.x1; x++) if (at(x, y) === c.id) r[y * w + x] = 0;
+    found.push({ x: best.x1, c: best.c, comp: { ...best, id: -1, cx: (best.x0 + best.x1) / 2, cy: (best.y0 + best.y1) / 2, w: (best.x1 - best.x0) / S, h: (best.y1 - best.y0) / S, k: { c: best.c, d: best.d, small: true } } });
+  }
+  return found;
+}
 export function classify(f, digit = false) {
   let best = null, bd = 1e9;
   for (const g of GLYPHS) {
@@ -272,7 +295,7 @@ export function readPage(gray, w0, h0, opt = {}) {
   for (const s of staves) { const g0 = groups.at(-1); if (g0 && joined(g0.at(-1), s)) g0.push(s); else groups.push([s]); }
   const systems = groups.map((gr) => readSystem(gr.slice(-2), gr.length));
   // an octave line between two lines of music belongs to the nearer one
-  for (let i = 1; i < systems.length; i++) { const p = systems[i - 1], q = systems[i], low = p.octaves?.[p.staves - 1] || [], high = q.octaves?.[0] || [], twin = (a, l) => l.find((e) => Math.abs(e.y - a.y) < 0.5 * S && Math.min(a.x1, e.x1) > Math.max(a.x0, e.x0));
+  for (let i = 1; i < systems.length; i++) { const p = systems[i - 1], q = systems[i], low = p.octaves?.[p.staves - 1] || [], high = q.octaves?.[0] || [], twin = (a, l) => l.find((e) => Math.abs(e.y - a.y) < 1.8 * S && Math.min(a.x1, e.x1) > Math.max(a.x0, e.x0));
     for (const a of [...low]) { const e = !a.up && twin(a, high); if (e) { if (a.far <= e.far) high.splice(high.indexOf(e), 1); else low.splice(low.indexOf(a), 1); } } }
   return { systems, space: S / k, staves: staves.length, debug: opt.debug ? { w, h, b, r, S, T, staves, tan, k } : null };
 
@@ -294,15 +317,17 @@ export function readPage(gray, w0, h0, opt = {}) {
       if (y < 1 || y >= h) continue; let a = x, e = x; while (x - a < S && r[y * w + a - 1]) a--; while (e - x < S && r[y * w + e + 1]) e++; if (e - a < 0.35 * S) for (let i = a; i <= e; i++) r[y * w + i] = 0;
     }
     st.forEach((s, si) => {
-      const above = si ? (st[0].y + 4 * S + s.y) / 2 : s.y - 8 * S, below = si === 0 && st[1] ? (s.y + 4 * S + st[1].y) / 2 : s.y + 12 * S;
-      const Y0 = Math.max(0, Math.round(si ? Math.min(above, st[0].y + 4.6 * S) : above)), Y1 = Math.min(h, Math.round(si === 0 && st[1] ? Math.max(below, st[1].y - 0.6 * S) : below));
+      const above = si ? (st[0].y + 4 * S + s.y) / 2 : s.y - 9.3 * S, below = si === 0 && st[1] ? (s.y + 4 * S + st[1].y) / 2 : s.y + 13.3 * S;
+      const Y0 = Math.max(0, Math.round(si ? Math.min(above, st[0].y + 4.1 * S) : above)), Y1 = Math.min(h, Math.round(si === 0 && st[1] ? Math.max(below, st[1].y - 0.6 * S) : below));
       const X0 = Math.max(0, Math.round(s.x0 - S)), X1 = Math.min(w, Math.round(s.x1 + S));
+      const stuck = gluedClefs(r, w, components(r, w, h, Y0, Y1, X0, X1), s, S);
       const { comps, at } = components(r, w, h, Y0, Y1, X0, X1);
       const pos = (x, y) => (y - s.top(x)) / (S / 2); // 0 = top line, 8 = bottom line
       for (const c of comps) {
         c.w = (c.x1 - c.x0 + 1) / S; c.h = (c.y1 - c.y0 + 1) / S; c.cx = (c.x0 + c.x1) / 2; c.cy = (c.y0 + c.y1) / 2;
         if (c.w > 0.25 && c.w < 3.4 && c.h > 0.3 && c.h < 9) {
           const f = features((x, y) => at(x, y) === c.id, c, S); c.f = f; c.k = classify(f);
+          if (c.k && (c.k.c === 'bb' && (c.k.d > 13 || c.h > 2.95) || c.k.c === '#' && c.w > 1.5 && c.k.d > 8)) c.k = null; // two signs that overlap, or a grace note
           if (c.k && (c.k.c === 'b' || c.k.c === 'n')) { // a flat ends at the bottom left, a natural at the bottom right
             let m = 0, n = 0; for (let j = 12; j < 14; j++) for (let i = 0; i < 8; i++) { n += f[j * 8 + i]; m += f[j * 8 + i] * (i + 0.5); }
             c.k.c = m / (n || 1) > 4.6 ? 'n' : 'b';
@@ -311,7 +336,7 @@ export function readPage(gray, w0, h0, opt = {}) {
             if (openCorners(f)) c.k = { c: 'n', d: Math.min(9, c.k?.d ?? 9) };
           }
           if (c.x0 > s.x0 + 5 * S && c.w > 1.4 && c.w < 2.6 && c.h > 1.7 && c.h < 6) { // a clef change in the middle of a line is printed smaller
-            let d = Math.min(7.5, c.k ? c.k.d : 99), found = null; const forms = [f]; if (c.w > 1.85 && c.h < 3.2) { const body = { ...c, x1: c.x0 + Math.round(0.84 * (c.x1 - c.x0)) }; forms.push(features((x, y) => at(x, y) === c.id, body, S)); } // (its two dots may be stuck to an F clef)
+            let d = Math.min(7.5, c.k ? c.k.d : 99), found = null; const forms = [f]; if (c.w > 1.85 && c.h < 3.2) for (const cut of [0.84, 0.78]) { const body = { ...c, x1: c.x0 + Math.round(cut * (c.x1 - c.x0)) }; forms.push(features((x, y) => at(x, y) === c.id, body, S)); } // (its two dots may be stuck to an F clef)
             for (const form of forms) for (const z of [0.67, 0.73, 0.79]) { const q = Float32Array.from(form); q[FW * FH] /= z; q[FW * FH + 1] /= z; const v = classify(q); if (v && (v.c === 'G' || v.c === 'F') && v.d < d) { d = v.d; found = v; } }
             if (found && Math.abs(pos(c.cx, c.cy) - (found.c === 'G' ? 4 : 2.5)) < 2) c.k = { ...found, small: true };
           }
@@ -322,7 +347,7 @@ export function readPage(gray, w0, h0, opt = {}) {
 
       // clefs: known shapes, or by size at the start of the line
       const start = sys.bars.find((x) => x < s.x0 + 3 * S) ?? s.x0;
-      const clefs = comps.filter((c) => is(c, 'G', 'F') && c.cy > s.top(c.cx) - S && c.cy < s.top(c.cx) + 5 * S).map((c) => ({ x: c.x1, c: c.k.c, comp: c }));
+      const clefs = comps.filter((c) => is(c, 'G', 'F') && c.cy > s.top(c.cx) - S && c.cy < s.top(c.cx) + 5 * S).map((c) => ({ x: c.x1, c: c.k.c, comp: c })).concat(stuck);
       let first = clefs.find((c) => c.comp.x0 < start + 3.5 * S);
       if (!first) {
         const big = comps.filter((c) => c.x0 > start - S * 0.3 && c.x0 < start + 3 * S && c.h > 2 && c.w > 1.2 && c.w < 4 && c.h < 9).sort((p, q) => q.n - p.n)[0];
@@ -340,11 +365,11 @@ export function readPage(gray, w0, h0, opt = {}) {
       // the part of a shape between two columns, as a shape of its own
       const part = (c, xa, xb) => { const o = { x0: 1e9, x1: -1, y0: 1e9, y1: -1, n: 0 }; for (let y = c.y0; y <= c.y1; y++) for (let x = xa; x <= xb; x++) if (at(x, y) === c.id) { o.n++; if (x < o.x0) o.x0 = x; if (x > o.x1) o.x1 = x; if (y < o.y0) o.y0 = y; if (y > o.y1) o.y1 = y; }
         if (o.n < 0.3 * S * S) return null; o.cx = (o.x0 + o.x1) / 2; o.cy = (o.y0 + o.y1) / 2; o.w = (o.x1 - o.x0 + 1) / S; o.h = (o.y1 - o.y0 + 1) / S; o.k = classify(features((x, y) => at(x, y) === c.id && x <= xb && x >= xa, o, S)); return o; };
-      const fits = (o, sign) => o && Math.abs(key) < 7 && (!key || Math.sign(key) === (sign === '#' ? 1 : -1)) && Math.abs(pos(o.cx, sign === 'b' ? o.y1 - 0.7 * S : o.cy) - order[sign][Math.abs(key)] - shift) < 1.1;
+      const fits = (o, sign) => o && Math.abs(key) < 7 && (!key || Math.sign(key) === (sign === '#' ? 1 : -1)) && Math.abs(pos(o.cx, sign === 'b' ? o.y1 - 0.7 * S : o.cy) - order[sign][Math.abs(key)] - shift) < 0.8;
       const near = comps.filter((c) => c.x1 > kx + 0.2 * S && c.x0 < kx + 11 * S && c.h > 1.9 && c.w > 0.55 && !skip.has(c.id) && c.cy > s.top(c.cx) - 1.5 * S && c.cy < s.top(c.cx) + 5.5 * S).sort((p, q) => p.x0 - q.x0); let torn = false;
       for (const c of near) {
         if (c.x0 - kx > (key ? 0.9 : 2.2) * S) break;
-        if (is(c, '#', 'b') && c.w < 1.5) { if (!fits(c, c.k.c)) break; key += c.k.c === '#' ? 1 : -1; kx = c.x1; skip.add(c.id); continue; }
+        if (is(c, '#', 'b') && (c.w < 1.5 || c.k.d < 6)) { if (!fits(c, c.k.c)) break; key += c.k.c === '#' ? 1 : -1; kx = c.x1; skip.add(c.id); continue; }
         if (c.w < 1.4 || c.w > 8 || c.h > 6.5) { if (c.w < 1.5 && c.h < 3.4 && c.x0 - kx < 0.6 * S && key && !is(c, 'n')) torn = true; break; }
         let from = c.x0, got = 0;
         while (c.x1 - from > 0.6 * S && Math.abs(key) < 7) { // several signs that touch: cut off one after the other
@@ -354,14 +379,14 @@ export function readPage(gray, w0, h0, opt = {}) {
         if (got && c.x1 - from < 0.6 * S) { skip.add(c.id); continue; } torn = got > 0 || !!key; if (got) skip.add(c.id); break;
       }
       // time signature: the first shape after x, one number in the upper half of the staff and one in the lower half
-      const m1 = (from, to) => m3(from, to, 0.25) || m3(from, to, 1.2); // (handwritten styles use taller numbers)
-      const m3 = (from, to, more) => {
-        const t0 = s.top(from), cut = [Math.round(t0 - more * S), Math.round(t0 + 2 * S), Math.round(t0 + (4 + more) * S)], col = (x, k) => { for (let y = cut[k]; y < cut[k + 1]; y++) if (sym(x, y)) return true; return false; };
+      const m1 = (from, to) => m3(from, to, 0.25) || m3(from, to, 1.2) || m3(from, to, 1.45, 2.1); // (handwritten styles use taller numbers, a 4 even hangs out below)
+      const m3 = (from, to, more, down = more) => {
+        const t0 = s.top(from), cut = [Math.round(t0 - more * S), Math.round(t0 + 2 * S), Math.round(t0 + (4 + down) * S)], col = (x, k) => { for (let y = cut[k]; y < cut[k + 1]; y++) if (sym(x, y)) return true; return false; };
         let a = Math.round(from); let e = a, gap = 0; for (let x = a; x < a + 0.35 * S; x++) if (!col(x, 0) && !col(x, 1)) { a = x; break; } // (what is left of a bar line)
         for (;;) { while (a < to && !col(a, 0) && !col(a, 1)) a++; if (a >= to) return null;
-          e = a; gap = 0; for (let x = a; x < a + 3.4 * S && gap < 0.4 * S; x++) if (col(x, 0) || col(x, 1)) { e = x; gap = 0; } else gap++;
+          e = a; gap = 0; for (let x = a; x < a + (more > 1 ? 4.3 : 3.4) * S && gap < 0.4 * S; x++) if (col(x, 0) || col(x, 1)) { e = x; gap = 0; } else gap++;
           if (e - a > 0.35 * S) break; a = e + 1; } // (skip specks and the clef's dots)
-        if (e - a > 3.2 * S || e - a < 0.7 * S) return null;
+        if (e - a > (more > 1 ? 4.1 : 3.2) * S || e - a < 0.7 * S) return null;
         const inner = (x, k) => { for (let y = cut[k] + Math.round(0.35 * S); y < cut[k + 1] - Math.round((k ? 0.35 : 0.1) * S); y++) if (sym(x, y)) return true; return false; };
         const number = (k) => { const runs = []; for (let x = a; x <= e; x++) if (inner(x, k)) { if (runs.length && x - runs.at(-1)[1] < 2) runs.at(-1)[1] = x; else runs.push([x, x]); }
           let v = 0, d = 0; const one = (p, q) => { const o = shapeIn(sym, p, q, cut[k] + (k ? Math.round(0.1 * S) : 0), cut[k + 1], S), c = o && o.h > 1.5 && classify(o.f, true); if (opt.debug) (sys.digits ||= []).push([Math.round(from), p, q, k, o && +o.w.toFixed(2), o && +o.h.toFixed(2), c && c.v, c && +c.d.toFixed(1)]); if (c) { v = v * 10 + c.v; d = Math.max(d, c.d); } return !!c; };
@@ -389,7 +414,7 @@ export function readPage(gray, w0, h0, opt = {}) {
         const small = clefs.find((c) => c.comp.x0 > bar && c.comp.x0 < bar + 2 * S); if (small) at0 = small.x;
         const cl = [...clefs].reverse().find((c) => c.x < at0 + 1)?.c ?? first?.c, sh = cl === 'F' ? 2 : 0, limit = at0 + 14 * S;
         const next = comps.filter((c) => c.x0 > at0 - 0.1 * S && c.x0 < limit && c.h > 1.8 && c.h < 3.6 && c.w > 0.5 && !skip.has(c.id) && c.cy > s.top(c.cx) - 1.6 * S && c.cy < s.top(c.cx) + 5.6 * S).sort((p, q) => p.x0 - q.x0);
-        for (const c of next) { if (!is(c, '#', 'b', 'n') || c.w > 1.5 || c.x0 - at0 > (any ? 0.95 : 1.9) * S) break;
+        for (const c of next) { if (!is(c, '#', 'b', 'n') || (c.w > 1.5 && c.k.d > 6) || c.x0 - at0 > (any ? 0.95 : 1.9) * S) break;
           if (is(c, 'n')) { if (k2) break; naturals++; } else { const sign = c.k.c === '#' ? 1 : -1; if (k2 && Math.sign(k2) !== sign) break; if (Math.abs(k2) > 6 || Math.abs(pos(c.cx, accY(c)) - order[c.k.c][Math.abs(k2)] - sh) > 0.8) break; k2 += sign; }
           any++; used.push(c); at0 = c.x1; }
         const m2 = meter(at0 + 1, at0 + 2.6 * S); let okKey = any > 0;
@@ -434,7 +459,11 @@ export function readPage(gray, w0, h0, opt = {}) {
         let a = Math.round(x), z = a; const yy = Math.round(y); // a beam is long and thick all the way; neighbouring heads may be joined by a thin bit of line
         const thick = (x) => { let n = 1; for (let k = 1; k < 0.32 * S && sym(x, yy - k); k++) n++; for (let k = 1; k < 0.32 * S && sym(x, yy + k); k++) n++; return n >= 0.3 * S; };
         while (z - a < 4 * S && sym(a - 1, yy) && thick(a - 1)) a--; while (z - a < 4 * S && sym(z + 1, yy) && thick(z + 1)) z++;
-        if (z - a > 2.9 * S) continue;
+        // a head that rests on a beam still sticks out on one side
+        const pokes = [-1, 1].some((m) => { const Y = Math.round(y + m * 0.3 * S), X = Math.round(x); if (!sym(X, Y)) return false; let l = X, e = X; while (X - l < 1.5 * S && sym(l - 1, Y)) l--; while (e - X < 1.5 * S && sym(e + 1, Y)) e++; const wd = (e - l + 1) / S; if (wd < 0.55 || wd > 1.35) return false; const far = Math.round(y + m * 0.72 * S); let k = 0; for (const o of [-0.5, -0.25, 0.25, 0.5]) if (sym(Math.round(x + o * S), far)) k++; return k < 2; });
+        if (z - a > 2.9 * S && !pokes) continue;
+        const beam = [-0.3, -0.2, -0.1, 0, 0.1, 0.2, 0.3].some((m) => [-0.2, 0, 0.2].some((o) => { let n = 0; for (const dir of [-1, 1]) for (let t = dir > 0 ? 0 : 1, miss = 0; t < 3.4 * S && miss < 2; t++) { const X = Math.round(x + dir * t), Y0 = Math.round(y + o * S + m * dir * t); let k = 0; for (let e = -0.17 * S; e <= 0.17 * S; e++) if (sym(X, Math.round(Y0 + e))) k++; if (k >= 0.3 * S) { n++; miss = 0; } else miss++; } return n > 3.3 * S; }));
+        if (beam && !pokes) continue; // a slanted beam, or two that touch
         heads.push({ x, y, fill: true });
       }
       // hollow heads: small closed holes, looked for with the staff lines still there. A line through
@@ -458,6 +487,7 @@ export function readPage(gray, w0, h0, opt = {}) {
       for (let i = 0; i < holes.length; i++) for (let j = i + 1; j < holes.length; j++) {
         const p = holes[i], q = holes[j]; if (!p || !q || p.dead || q.dead) continue;
         const over = Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0), gap = q.y0 - p.y1;
+        const cutAt = pos((p.x0 + q.x1) / 2, (p.y1 + q.y0) / 2); if (q.sx / q.n > p.sx / p.n - 0.35 * S && Math.abs(cutAt - Math.round(cutAt / 2) * 2) > 0.6) continue; // (only a line cuts a hole, not the walls of two heads on top of each other)
         if (over < -0.35 * S || gap < 0 || gap > T + 0.22 * S || q.y1 - p.y0 > 1.02 * S || Math.max(p.x1, q.x1) - Math.min(p.x0, q.x0) > 1.35 * S) continue;
         if (q.sx / q.n > p.sx / p.n + 0.12 * S && Math.min(p.n, q.n) < 0.4 * Math.max(p.n, q.n) || Math.min(p.n, q.n) < 0.03 * S * S) continue; // just the gap between the head and its stem
         Object.assign(p, { n: p.n + q.n, sx: p.sx + q.sx, sy: p.sy + q.sy, x0: Math.min(p.x0, q.x0), x1: Math.max(p.x1, q.x1), y1: q.y1, cut: true }); q.dead = true;
@@ -465,7 +495,7 @@ export function readPage(gray, w0, h0, opt = {}) {
       return holes.filter((o) => !o.dead); };
       holes = white((x, y) => b[y * w + x] === 1); holes.push(...white((x, y) => firm[y * w + x] === 1).filter((q) => !holes.some((o) => o.n > 0.07 * S * S && Math.abs(o.sx / o.n - q.sx / q.n) < 0.5 * S && Math.abs(o.sy / o.n - q.sy / q.n) < 0.4 * S)));
       ink = (x, y) => b[y * w + x] === 1;
-      const stemAt = (lo, hi, y0) => { for (const edge of [lo + 1, hi - 1]) for (let d = -2; d <= 3; d++) for (const dir of [-1, 1]) { let x = edge + (edge < (lo + hi) / 2 ? d : -d), n = 0, miss = 0; for (let y = Math.round(y0); miss < 2 && y > Y0 && y < Y1; y += dir) { if (ink(x, y)) { n++; miss = 0; } else miss++; } if (n > 2.3 * S) return true; } return false; }; // (signs are not that tall)
+      const stemAt = (lo, hi, y0) => { for (const edge of [lo + 1, hi - 1]) for (let d = -2; d <= 3; d++) for (const dir of [-1, 1]) { let x = edge + (edge < (lo + hi) / 2 ? d : -d), n = 0, miss = 0; for (let y = Math.round(y0); miss < 2 && y > Y0 && y < Y1; y += dir) { if (ink(x, y) || ink(x - 1, y) || ink(x + 1, y)) { n++; miss = 0; } else miss++; } if (n > 2.3 * S) return true; } return false; }; // (signs are not that tall)
       for (const o of holes) {
         const bw = (o.x1 - o.x0 + 1) / S, bh = (o.y1 - o.y0 + 1) / S, cx = o.sx / o.n, cy = o.sy / o.n;
         if (o.dead || o.n < 0.07 * S * S || bw < 0.3 || bh < 0.25 || o.n / (bw * bh * S * S) > (o.cut ? 0.8 : 0.88)) continue;
@@ -476,7 +506,7 @@ export function readPage(gray, w0, h0, opt = {}) {
           while (z - cx < 1.3 * S && !sym(z, yy)) z++; let v = z; while (v - z < reach && sym(v, yy)) v++;
           lo = Math.min(lo, u); hi = Math.max(hi, v); if ((v - u - 1) / S < width) { width = (v - u - 1) / S; l = u; e = v; }
         }
-        if (o.cut && width < 1.02 && (hi - lo - 1) / S > 1.1 && (hi - lo - 1) / S < 1.6 && stemAt(lo, hi, cy)) { width = (hi - lo - 1) / S; l = lo; e = hi; } // a line runs through the hole and hides part of the rim
+        if ((o.cut || (o.n / (bw * bh * S * S) < 0.55 && !sys.bars.some((x) => Math.abs(x - lo) < 0.5 * S || Math.abs(x - hi) < 0.5 * S))) && width < 1.02 && (hi - lo - 1) / S > 1.1 && (hi - lo - 1) / S < 1.6 && stemAt(lo, hi, cy)) { width = (hi - lo - 1) / S; l = lo; e = hi; } // a line runs through the hole and hides part of the rim
         if (width < 1.02 || width > 2.4 || quiet.some(([a, e]) => cx > a && cx < e)) continue;
         const X = width < 1.9 ? (l + e) / 2 : cx, mid = (o.y0 + o.y1) / 2, far = (y) => Math.abs(pos(X, y) - Math.round(pos(X, y))), Y = o.cut && far(mid) > 0.3 && far(cy) < far(mid) ? cy : mid, off = far(Y);
         if (off > 0.42) continue;
@@ -497,26 +527,27 @@ export function readPage(gray, w0, h0, opt = {}) {
       // stems
       for (const q of heads) {
         q.p = Math.round(pos(q.x, q.y));
-        let best = null; const both = {};
+        let best = null, rest = null; const both = {};
         for (const side of [1, -1]) for (let o = 0.35; o <= 0.9; o += 1 / S) {
           const x = Math.round(q.x + side * o * S);
           for (const dir of [-1, 1]) {
-            let y = Math.round(q.y), X = x, miss = 0, n = 0, last = y;
-            while (miss <= 2 && y > Y0 && y < Y1 - 1) { y += dir; if (sym(X, y)) { miss = 0; n++; last = y; } else if (sym(X + 1, y)) { X++; miss = 0; n++; last = y; } else if (sym(X - 1, y)) { X--; miss = 0; n++; last = y; } else miss++; }
+            let y = Math.round(q.y), X = x, miss = 0, n = 0, last = y; const slim = () => !(sym(X - 4, last) && sym(X + 4, last));
+            while (miss <= (Math.abs(y - q.y) < 1.2 * S ? 3 : 2) && y > Y0 && y < Y1 - 1) { y += dir; if (sym(X, y)) { miss = 0; n++; last = y; } else if (sym(X + 1, y)) { X++; miss = 0; n++; last = y; } else if (sym(X - 1, y)) { X--; miss = 0; n++; last = y; } else if (sym(X + 2, y) && slim()) { X += 2; miss = 0; n++; last = y; } else if (sym(X - 2, y) && slim()) { X -= 2; miss = 0; n++; last = y; } else miss++; } // (a thin stem in a small picture zigzags)
             const len = Math.abs(last - q.y) / S;
             // up stems sit on the right, down stems on the left (the other way round only inside clusters)
             const good = len + ((side === 1) === (dir === -1) ? 0.6 : 0);
             if (len > 1.9 && Math.abs(X - x) < 0.35 * S && (!best || good > best.good + 0.12)) {
               let wide = 0; for (let t = 0.8; t < 1.8; t += 0.2) { const yy = Math.round(q.y + dir * t * S); if (sym(Math.round(X - 0.3 * S), yy) && sym(Math.round(X + 0.3 * S), yy)) wide++; }
-              if (wide < 4) best = { x: X, y: last, dir, side, len, good };
+              if (wide < 4) best = { x: X, y: last, dir, side, len, good }; else if ((side === 1) === (dir === -1) && !(rest?.len > len)) rest = { x: X, y: last, dir, side, len, good };
             }
             if (len > 2.2 && (side === 1) === (dir === -1) && Math.abs(X - x) < 0.35 * S && !(both[dir]?.len > len - 0.12)) { let wide = 0; for (let t = 0.8; t < 1.8; t += 0.2) { const yy = Math.round(q.y + dir * t * S); if (sym(Math.round(X - 0.3 * S), yy) || sym(Math.round(X + 0.3 * S), yy)) wide++; }
               if (wide < 3) both[dir] = { x: X, y: last, dir, side, len, good };
             }
           }
         }
-        q.stem = best; q.stems = both;
+        q.stem = best; q.stems = both; q.close = !best && q.fill && rest;
       }
+      for (const q of heads) if (q.close && heads.some((o) => o !== q && o.stem && o.stem.dir === q.close.dir && Math.abs(o.x - q.x) < 4.5 * S && Math.abs(o.stem.y - q.close.y) < 1.1 * S)) q.stem = q.close; // a head that rests on the beams of its group
       if (opt.debug) (sys.raw ||= []).push(...heads.map((q) => ({ ...q, led: ledger(q.x, q.p, !q.fill), si })));
       if (opt.debug) (sys.cand ||= []).push(...cand);
       if (opt.debug) (sys.kinds ||= []).push(...comps.filter((c) => c.k));
@@ -526,7 +557,8 @@ export function readPage(gray, w0, h0, opt = {}) {
         if (!q.fill && onStem(q)) return false;
         if (!ledger(q.x, q.p, !q.fill)) return false;
         if (q.fill) return !!q.stem;
-        return q.stem || (q.width > 1.25 && q.p >= -7 && q.p <= 15);
+        if (q.stem && (q.stem.side === 1) !== (q.stem.dir === -1) && q.width < 1.25 && !heads.some((o) => o !== q && Math.abs(o.x - q.x) < 1.5 * S && Math.abs(o.y - q.y) < 0.8 * S) && !heads.some((o) => o !== q && !o.fill && o.stem && Math.abs(o.x - q.x) < 0.4 * S && Math.abs(o.stem.x - q.stem.x) < 0.4 * S && (o.stem.side === 1) === (o.stem.dir === -1) && (o.stem.y - q.y) * o.stem.dir > 1.2 * S)) return false; // a hole between a flag and a rest
+        return q.stem ? true : !q.fill && comps.some((c) => is(c, 'r4', 'r8', 'r16') && c.k.d < 6 && q.x > c.x0 - 0.5 * S && q.x < c.x1 + 0.5 * S && q.y > c.y0 && q.y < c.y1) ? false : (q.width > 1.25 && q.p >= -9 && q.p <= 17 && !sys.bars.some((x) => Math.abs(x - q.x) < 1.1 * S)); // (two ties that cross a bar line look like a whole note)
       });
 
       for (const q of [...ok]) if (q.fill && q.stem && q.stems[1] && q.stems[-1]) { const other = q.stems[-q.stem.dir]; if (Math.abs(other.x - q.stem.x) > 0.7 * S) { const t = { ...q, stem: other, twin: q }; q.twin = t; ok.push(t); } }
@@ -544,20 +576,27 @@ export function readPage(gray, w0, h0, opt = {}) {
         const all = [...a.heads, ...c.heads], free = (st) => Math.min(...all.map((z) => Math.abs(z.y - st.y))), st = free(a.stem) > free(c.stem) ? a.stem : c.stem;
         Object.assign(a, { heads: all, stem: st, lo: Math.min(a.lo, c.lo), hi: Math.max(a.hi, c.hi) }); chords.splice(j--, 1);
       }
+      // the head next to the beam may seem to hang on a stem that runs the other way, through the rest of its own chord
+      const odd = (c) => c.stem && c.heads.every((z) => z.stem && !z.twin && (z.stem.side === 1) !== (z.stem.dir === -1));
+      for (let i = chords.length; i--;) { const c = chords[i]; if (!odd(c)) continue;
+        const a = chords.find((a) => a !== c && a.stem && a.stem.dir !== c.stem.dir && !odd(a) && a.heads[0].fill === c.heads[0].fill && Math.abs(a.stem.x - c.stem.x) < 0.75 * S && a.heads.some((z) => Math.abs(z.x - c.heads[0].x) < 0.4 * S) && c.heads.every((z) => (a.stem.y - z.y) * a.stem.dir > 1.2 * S));
+        if (a) { a.heads.push(...c.heads); a.lo = Math.min(a.lo, c.lo); a.hi = Math.max(a.hi, c.hi); chords.splice(i, 1); } }
+      for (let i = chords.length; i--;) { const c = chords[i], q = c.heads[0]; if (c.heads.length === 1 && q.fill && c.stem && c.stem.len < 2.45 && !q.twin && chords.some((o) => o !== c && o.stem && o.heads.some((z) => z.x - q.x > 1.3 * S && z.x - q.x < 2.3 * S && Math.abs(z.p - q.p) <= 1) && Math.abs(o.stem.y - c.stem.y) > S)) chords.splice(i, 1); } // a bold sharp in front of its note
       for (const c of chords) {
         const q = c.heads[0]; let d = 4;
         if (c.stem) {
           d = c.heads.filter((z) => z.fill).length * 2 >= c.heads.length ? 1 : 2;
-          if (d === 1) {
+          if (d === 1) for (let pass = 0, was = c.stem; pass < 2; pass++) {
             const { x, y, dir } = c.stem, near = dir < 0 ? c.heads.reduce((a, z) => Math.min(a, z.y), 1e9) : c.heads.reduce((a, z) => Math.max(a, z.y), -1);
             const stop = near + dir * 1.15 * S;
+            const wide = (comps[at(Math.round(x), Math.round(y - dir * 2)) - 1]?.w || 0) > 2.4;
             const count = (o) => { // beams or flags beside the stem: the first starts at its tip, the others follow closely
               const X = Math.round(x + o * S); let n = 0, run = 0, last = y;
               for (let q2 = y + dir * Math.round(0.35 * S); ; q2 -= dir) {
                 const inside = dir < 0 ? q2 <= stop : q2 >= stop, on = inside && sym(X, q2);
                 if (on) run++;
                 else {
-                  if (run >= 0.26 * S && run < 1.6 * S) { const at0 = Math.abs(q2 + dir * run - last) / S; if (at0 > (n ? 1.25 : 1.35)) break; n++; last = q2 + dir * run; }
+                  if (run >= 0.26 * S && run < (wide ? 2.3 : 1.6) * S) { const at0 = Math.abs(q2 + dir * run - last) / S; if (at0 > (n ? 1.25 : 1.35)) break; n += wide && run > 1.02 * S ? (run > 1.75 * S ? 3 : 2) : 1; last = wide && run > 1.02 * S ? q2 + dir * 0.5 * S : q2 + dir * run; } // (beams can melt together next to the stem)
                   run = 0;
                 }
                 if (!inside) break;
@@ -565,13 +604,15 @@ export function readPage(gray, w0, h0, opt = {}) {
               return n;
             };
             const nb = Math.max(Math.min(count(0.4), count(0.55)), Math.min(count(-0.4), count(-0.55)));
-            d = 1 / 2 ** Math.min(4, nb);
+            d = 1 / 2 ** Math.min(4, nb); if (nb || pass) { if (!nb) c.stem = was; break; }
+            let X = x, last = y, miss = 0; for (let yy = y + dir; miss < 0.42 * S && yy > Y0 && yy < Y1 - 1; yy += dir) { const o = [0, 1, -1, 2, -2].find((o) => sym(X + o, yy)); if (o === undefined) miss++; else { X += o; miss = 0; last = yy; } } // a thin stem may be broken before it reaches its beam
+            if (Math.abs(last - y) < 0.5 * S || Math.abs(X - x) > 0.3 * S) break; c.stem = { ...was, x: X, y: last };
           }
           c.x = c.heads.filter((z) => (z.x < c.stem.x) === (c.stem.dir < 0)).reduce((a, z, _, l) => a + z.x / l.length, 0) || c.x;
         }
         // augmentation dot
         const right = Math.max(...c.heads.map((z) => z.x));
-        const dot = comps.some((o) => o.w > 0.18 && o.w < 0.65 && o.h > 0.18 && o.h < 0.65 && o.n > 0.45 * o.w * o.h * S * S && o.cx > right + 0.75 * S && o.cx < right + 2 * S && c.heads.some((z) => Math.abs(o.cy - z.y) < 0.68 * S));
+        const dot = comps.some((o) => o.w > 0.18 && o.w < 0.65 && o.h > 0.18 && o.h < 0.65 && o.n > 0.45 * o.w * o.h * S * S && o.cx > right + 0.75 * S && o.cx < right + 2 * S && !(() => { let n = 0; for (let x = o.x1 + 2; x < o.x1 + 0.4 * S; x++) for (let y = Math.round(o.cy - 0.42 * S); y < o.cy + 0.42 * S; y++) { const q = comps[at(x, y) - 1]; if (q && q !== o && !q.k && q.h < 0.6 && q.w > 0.2 && q.y1 - q.y0 > 0.13 * S) n++; } return n > 2; })() && c.heads.some((z) => Math.abs(o.cy - z.y) < 0.68 * S));
         if (dot) d *= 1.5;
         if (c.heads.some((z) => z.twin)) c.twins = c.heads.filter((z) => z.twin).map((z) => z.twin);
         items.push({ dot, twins: c.twins, own: c.heads, x: c.x, staff: si, d, heads: c.heads.map((z) => ({ x: z.x, y: z.y, p: z.p })), stem: c.stem, g: c.stem && d < 1 ? si * 1e5 + (at(Math.round(c.stem.x), Math.round(c.stem.y)) || at(Math.round(c.stem.x), Math.round(c.stem.y - c.stem.dir * 2))) : 0 });
@@ -580,16 +621,32 @@ export function readPage(gray, w0, h0, opt = {}) {
         const o = items.find((q) => q !== it && q.staff === si && q.own?.some((z) => it.twins.includes(z))); if (o && o.d > it.d) { it.d /= 1.5; it.dot = false; }
       }
       for (const it of items) if (it.staff === si) { delete it.twins; delete it.own; }
+      const line1 = items.filter((it) => it.staff === si && !it.rest).sort((a, b) => a.x - b.x); for (let i = 1; i < line1.length - 1; i++) { const [a, m, c] = [line1[i - 1], line1[i], line1[i + 1]]; // a digit on the beam steals a note from its group
+        if (a.g % 1e5 && a.g === c.g && m.stem && m.g !== a.g && a.stem.dir === m.stem.dir && c.stem.dir === m.stem.dir) { const y = a.stem.y + ((c.stem.y - a.stem.y) * (m.stem.x - a.stem.x)) / (c.stem.x - a.stem.x || 1); const over = (m.stem.y - y) * m.stem.dir; if (over > -0.6 * S && over < 2.8 * S) { if (!(m.g % 1e5)) m.d = a.d; m.g = a.g; m.digit = true; } } }
       const beams = new Map(); for (const it of items) if (it.staff === si && it.g % 1e5) (beams.get(it.g) || beams.set(it.g, []).get(it.g)).push(it);
+      for (const [g, l] of [...beams]) { // neighbouring groups that touch somewhere (a sharp, a ledger line) are still two groups
+        l.sort((a, b) => a.stem.x - b.stem.x); let part = l, n = 0;
+        for (let i = 1; i < l.length; i++) { const a = l[i - 1], c = l[i], wide = c.stem.x - a.stem.x; if (a.digit || c.digit || a.stem.dir !== c.stem.dir || wide < 0.8 * S) { if (part !== l) { part.push(c); c.g = part.g; } continue; }
+          let on = 0, all = 0; for (let x = a.stem.x + 0.3 * S; x < c.stem.x - 0.3 * S; x++) { all++; const y = a.stem.y + ((c.stem.y - a.stem.y) * (x - a.stem.x)) / wide; for (let o = -0.6 * S; o < 0.6 * S; o++) if (sym(Math.round(x), Math.round(y + o))) { on++; break; } }
+          if (on < 0.55 * all) { part = []; part.g = g + ++n / 1000; } if (part !== l) { part.push(c); c.g = part.g; } if (part.length === 1) beams.set(part.g, part); }
+        if (n) { const own = l.filter((i) => i.g === g); beams.set(g, own); }
+      }
       for (const [g, l] of beams) { // a digit that touches the beam is not a note
-        const ups = l.filter((i) => i.stem.dir < 0), main = ups.length * 2 > l.length ? ups : l.filter((i) => i.stem.dir > 0); if (main.length < 2 || main.length === l.length) continue;
+        const ups = l.filter((i) => i.stem.dir < 0), main = ups.length * 2 > l.length ? ups : l.filter((i) => i.stem.dir > 0); if (main.length < 2) continue;
         const line = (x) => { const a = main[0], b = main.at(-1); return a.stem.y + ((b.stem.y - a.stem.y) * (x - a.x)) / (b.x - a.x || 1); };
+        if (l.length > 3) for (const i of l.slice(1, -1)) if (i.heads.length === 1 && main.includes(i) && (() => { const a = l[0], b = l.at(-1), y = a.stem.y + ((b.stem.y - a.stem.y) * (i.heads[0].x - a.stem.x)) / (b.stem.x - a.stem.x || 1); return (i.heads[0].y - y) * a.stem.dir > -0.6 * S; })()) { items.splice(items.indexOf(i), 1); const rest = l.filter((o) => o !== i); beams.set(g, rest); rest[0].digit = true; break; }
+        if (main.length === l.length) continue;
         for (const i of l) if (!main.includes(i) && i.heads.length === 1 && Math.abs(i.heads[0].y - line(i.x)) < 2.2 * S) { items.splice(items.indexOf(i), 1); beams.set(g, main); main[0].digit = true; }
       }
       for (const l of beams.values()) if (l.length === 3 || l.length === 6) { // is there a small digit at the middle of the group?
         const mid = (l[0].x + l.at(-1).x) / 2, dir = l[0].stem.dir, tip = l.reduce((a, i) => a + i.stem.y / l.length, 0), low = dir < 0 ? Math.max(...l.flatMap((i) => i.heads.map((z) => z.y))) : Math.min(...l.flatMap((i) => i.heads.map((z) => z.y)));
         const digit = (y, sign) => comps.some((c) => c.w > 0.45 && c.w < 1.3 && c.h > 0.8 && c.h < 1.9 && Math.abs(c.cx - mid) < 0.9 * S && (c.cy - y) * sign > 0.2 * S && (c.cy - y) * sign < 2.6 * S);
-        if (l[0].digit || digit(tip, dir) || digit(low, -dir)) for (const i of l) i.three = true;
+        const out = (x) => { let n = 0; for (let y = 0.45; y < 1.9; y += 1 / S) if (sym(Math.round(x), Math.round(tip + dir * y * S + ((l.at(-1).stem.y - l[0].stem.y) * (x - (l[0].stem.x + l.at(-1).stem.x) / 2)) / (l.at(-1).stem.x - l[0].stem.x || 1)))) n++; return n; };
+        const melted = () => { let n = 0, free = 0; for (let x = -1.7 * S; x < 1.7 * S; x++) { const o = out(mid + x); if (Math.abs(x) < 0.85 * S) { if (o > 0.1 * S) n++; } else if (Math.abs(x) > 1.2 * S && !o) free++; } return n > 0.5 * S && n < 1.4 * S && free > 0.85 * S; }; // the digit sits right on the beam
+        const mids = l.filter((o) => o !== l[0] && o !== l.at(-1)), odd = mids.length && l.filter((o) => o.d !== l[0].d).length === 1 && mids.some((o) => o.d < l[0].d && Math.abs(o.stem.x - mid) < 2 * S);
+        if (l.length === 6 && (digit(tip, dir) || digit(low, -dir) || melted())) for (const [i, o] of l.entries()) if (o.dot && l.every((q) => q === o || q.d === o.d / 1.5)) { o.d /= 1.5; o.dot = false; } // a tie that starts there is no dot
+        if (l.some((i) => i.digit) || odd || melted() || digit(tip, dir) || digit(low, -dir)) { for (const i of l) i.three = true; // (the digit itself may have counted as one more beam)
+          for (let i = 1; i < l.length - 1; i++) if (l[i - 1].d === l[i + 1].d && l[i].d !== l[i - 1].d && !l[i].dot && Math.abs(l[i].stem.x - mid) < 2.5 * S && l.every((o, j) => j === i || o.d === l[0].d)) l[i].d = l[0].d; }
       }
       // accidentals belong to the nearest head to their right at the same height
       const accs = comps.filter((c) => is(c, '#', 'b', 'n', 'x', 'bb') && !skip.has(c.id));
@@ -602,7 +659,7 @@ export function readPage(gray, w0, h0, opt = {}) {
         if (z.acc) continue; const id = at(Math.round(z.x), Math.round(z.y)), x1 = Math.round(z.x - 0.7 * S), x0 = Math.round(z.x - 2.3 * S), y0 = Math.round(z.y - 1.9 * S), WX = x1 - x0, HY = Math.round(3.8 * S), c0 = comps[id - 1]; if (!c0 || c0.x0 > z.x - 1.15 * S) continue;
         const seen = new Uint8Array(WX * HY); for (let i = 0; i < WX * HY; i++) { if (seen[i] || at(x0 + (i % WX), y0 + ((i / WX) | 0)) !== id) continue; const st2 = [i], c = { x0: 1e9, x1: 0, y0: 1e9, y1: 0 }, own = new Set([i]); seen[i] = 1;
           while (st2.length) { const j = st2.pop(), x = j % WX, y = (j / WX) | 0; c.x0 = Math.min(c.x0, x); c.x1 = Math.max(c.x1, x); c.y0 = Math.min(c.y0, y); c.y1 = Math.max(c.y1, y); for (let dy = -2; dy <= 2; dy++) for (let dx = -1; dx <= 1; dx++) { const a = x + dx, e = y + dy, k = e * WX + a; if (a >= 0 && e >= 0 && a < WX && e < HY && !seen[k] && at(x0 + a, y0 + e) === id) { seen[k] = 1; own.add(k); st2.push(k); } } }
-          const cw = (c.x1 - c.x0 + 1) / S, ch = (c.y1 - c.y0 + 1) / S; if (cw < 0.5 || cw > 1.4 || ch < 2.1 || ch > 3.5) continue; const f = features((x, y) => own.has(y * WX + x), c, S), k = classify(f); if (k && k.c === '#' && (cw < 0.82 || openCorners(f))) k.c = 'n'; if (opt.debug) (sys.touch ||= []).push([z.x | 0, z.p, k?.c, k?.d, cw, ch]); if (k && '#bn'.includes(k.c) && k.d < (k.c === 'n' && openCorners(f) ? 23 : 16)) { const p = pos(z.x, y0 + (k.c === 'b' ? c.y1 - 0.7 * S : (c.y0 + c.y1) / 2)); if (Math.abs(p - z.p) < 0.95) z.acc = k.c; }
+          const cw = (c.x1 - c.x0 + 1) / S, ch = (c.y1 - c.y0 + 1) / S; if (cw < 0.5 || cw > 1.4 || ch < 2.1 || ch > 3.5) continue; const f = features((x, y) => own.has(y * WX + x), c, S), k = classify(f); if (k && k.c === '#' && (cw < 0.82 || openCorners(f) || [5, 6, 7, 13, 14, 15, 96, 97, 98, 104, 105, 106].every((i) => f[i] < 0.05))) k.c = 'n'; if (opt.debug) (sys.touch ||= []).push([z.x | 0, z.p, k?.c, k?.d, cw, ch]); if (k && '#bn'.includes(k.c) && k.d < (k.c === 'n' && openCorners(f) ? 23 : 16)) { const p = pos(z.x, y0 + (k.c === 'b' ? c.y1 - 0.7 * S : (c.y0 + c.y1) / 2)); if (Math.abs(p - z.p) < 0.95) z.acc = k.c; }
         }
       }
       // a sign that touches something else (another sign, a stem, a bar line): slide the known shapes along the note's height
@@ -610,16 +667,19 @@ export function readPage(gray, w0, h0, opt = {}) {
       for (const it of items) if (it.staff === si) for (const z of it.heads) { if (z.acc) continue;
         let left = z.x - 4.6 * S; for (const o of items) if (o.staff === si) for (const q of o.heads) if (q !== z && q.x < z.x - 1.3 * S && Math.abs(q.p - z.p) < 3 && q.x + 0.7 * S > left) left = q.x + 0.7 * S; left = Math.max(left, headFrom - 0.4 * S);
         const right = z.x - 0.62 * S; if (right - left < 0.8 * S) continue;
-        let glued = false; for (let x = Math.round(left); x < right && !glued; x += 2) for (const d of [-0.45, 0.45]) { const c = comps[at(x, Math.round(z.y + d * S)) - 1]; if (c && !loose.has(c.id) && c.h > 1.4 && c.w > 0.9 && !is(c, 'r4', 'r8', 'r16', 'G', 'F')) { glued = true; break; } } if (!glued) continue;
+        let glued = false, cross = false; for (let x = Math.round(z.x - 2.3 * S); x < z.x - 1.1 * S && !cross; x += 2) for (const d of [-0.2, 0, 0.2]) { const c = comps[at(x, Math.round(z.y + d * S)) - 1]; if (c && !loose.has(c.id) && c.h < 1.5 && c.w < 1.7 && x >= left) { cross = true; break; } }
+        for (let x = Math.round(left); x < right && !glued; x += 2) for (const d of [-0.45, 0.45]) { const c = comps[at(x, Math.round(z.y + d * S)) - 1]; if (c && !loose.has(c.id) && c.h > 1.4 && c.w > 0.9 && !is(c, 'r4', 'r8', 'r16', 'G', 'F')) { glued = true; break; } } if (!glued && !cross) continue;
         let best = null; const X0a = Math.round(left - 0.2 * S), WI = Math.round(right - X0a + 2), YA = Math.round(z.y - 2.2 * S), HI = Math.round(4.4 * S), I = new Int32Array((WI + 1) * (HI + 1)); // sums, so every window is quick to measure
-        for (let y = 0; y < HI; y++) { let n = 0; for (let x = 0; x < WI; x++) { if (sym(X0a + x, YA + y)) n++; I[(y + 1) * (WI + 1) + x + 1] = I[y * (WI + 1) + x + 1] + n; } }
+        for (let y = 0; y < HI; y++) { let n = 0; for (let x = 0; x < WI; x++) { if (sym(X0a + x, YA + y)) { const c = comps[at(X0a + x, YA + y) - 1]; if (!(c && !c.k && c.w > 1 && c.h < 0.8 && c.n < 0.45 * c.w * c.h * S * S)) n++; } /* (not the ties) */ I[(y + 1) * (WI + 1) + x + 1] = I[y * (WI + 1) + x + 1] + n; } }
         const sum = (xa, ya, xb, yb) => I[yb * (WI + 1) + xb] - I[ya * (WI + 1) + xb] - I[yb * (WI + 1) + xa] + I[ya * (WI + 1) + xa];
         const onLedger = z.p % 2 === 0 && (z.p < -1 || z.p > 9), lineY = z.y - YA; // (its ledger line may run into the sign)
-        for (const g of GLYPHS) { if (!['#', 'b', 'n', 'x', 'bb'].includes(g.c)) continue; const most = g.c === 'b' ? 4.5 : g.c === 'x' ? 9.5 : g.c === 'n' && onLedger ? 6.5 : 7.5; let top = best ? Math.min(most, best.d) : most; const gw = g.w * S, gh = g.h * S, drop = g.c === 'b' || g.c === 'bb' ? gh - 0.7 * S : gh / 2;
+        for (const g of GLYPHS) { if (!['#', 'b', 'n', 'x', 'bb'].includes(g.c) || (!glued && g.c !== 'x')) continue; const most = g.c === 'b' ? 4.5 : g.c === 'x' ? (cross ? 16 : 9.5) : g.c === 'n' && onLedger ? 6.5 : 7.5; let top = best ? Math.min(most, best.d) : most; const gw = g.w * S, gh = g.h * S, drop = g.c === 'b' || g.c === 'bb' ? gh - 0.7 * S : gh / 2;
           for (let e = right; e - gw > left - 0.2 * S; e -= 1.5) for (const dy of [-2, 0, 2]) { const xa = e - gw - X0a, ya = z.y - drop + dy - YA; if (xa < 0 || ya < 0 || ya + gh > HI) continue; let d = 0;
+            if (!(onLedger && g.c === 'n')) { let low = 0; for (let j = 0; j < 7 && low < top * 1.3; j++) for (let i = 0; i < 2; i++) { const p = Math.round(xa + (i * gw) / 2), q = Math.min(WI, Math.round(xa + ((i + 1) * gw) / 2)), u = Math.round(ya + (j * gh) / 7), v = Math.min(HI, Math.round(ya + ((j + 1) * gh) / 7)), f = sum(p, u, q, v) / ((q - p) * (v - u)) - rough(g)[j * 2 + i]; low += 8 * f * f; } if (low >= top * 1.3) continue; } // far off already in big blocks
             for (let j = 0; j < FH && d < top; j++) { if (onLedger && g.c === 'n' && ya + (j * gh) / FH < lineY + 2 && ya + ((j + 1) * gh) / FH > lineY - 2) continue; for (let i = 0; i < FW; i++) { const p = Math.round(xa + (i * gw) / FW), q = Math.max(p + 1, Math.round(xa + ((i + 1) * gw) / FW)), u = Math.round(ya + (j * gh) / FH), v = Math.max(u + 1, Math.round(ya + ((j + 1) * gh) / FH)), f = sum(p, u, Math.min(WI, q), Math.min(HI, v)) / ((q - p) * (v - u)) - g.f[j * FW + i] / 9; d += f * f; } }
-            if (d < top) { best = { d, c: g.c, e }; top = d; } } }
+            if (d < top) { best = { d, c: g.c, e, g }; top = d; } } }
         if (opt.debug) (sys.slid ||= []).push([z.x | 0, z.y | 0, best && best.c, best && +best.d.toFixed(1), best && best.e | 0]); if (best) z.acc = best.c;
+        if (best?.c === 'b') { const g = best.g, gw = g.w * S, gh = g.h * S, ya = z.y - (gh - 0.7 * S); for (let e = best.e - 0.5 * S; e > best.e - 1.15 * S; e -= 1.5) for (const dy of [-2, 0, 2]) { const o = shapeIn(sym, Math.round(e - gw), Math.round(e), Math.round(ya + dy), Math.round(ya + dy + gh), S), v = o && classify(o.f); if (v && v.c === 'b' && v.d < 7) { z.acc = 'bb'; break; } } } // a second flat right before it
       }
       // rests
       for (const c of comps) {
@@ -627,8 +687,9 @@ export function readPage(gray, w0, h0, opt = {}) {
         const p = pos(c.cx, c.cy); if (p < -1 || p > 9) continue;
         if (items.some((it) => it.staff === si && it.heads.some((z) => z.x > c.x0 - 0.3 * S && z.x < c.x1 + 0.3 * S && z.y > c.y0 - 0.3 * S && z.y < c.y1 + 0.3 * S))) continue;
         let d = 0;
+        if (c.k && c.k.d > 8 && is(c, 'r4', 'r8', 'r16') && (c.k.d > 17 || items.some((i) => i.staff === si && !i.rest && i.g % 1e5 && i.x < c.x0 && items.some((o) => o.staff === si && o.g === i.g && !o.rest && o.x > c.x1)))) continue; // a grace note looks a bit like a rest
         if (is(c, 'r4')) d = 1; else if (is(c, 'r8')) d = 0.5; else if (is(c, 'r16')) d = 0.25;
-        else if (c.h > 0.3 && c.h < 0.85 && c.w > 0.9 && c.w < 1.8 && c.n > 0.7 * c.w * c.h * S * S && p > 1.5 && p < 5) d = Math.abs(p - 2.5) < Math.abs(p - 3.5) ? 4 : 2;
+        else if (c.h > 0.3 && c.h < 0.85 && c.w > 0.9 && c.w < (c.h > 0.6 ? 2.5 : 1.8) && c.n > 0.62 * c.w * c.h * S * S && p > 1.5 && p < 5) d = Math.abs(p - 2.5) < Math.abs(p - 3.5) ? 4 : 2;
         if (d) {
           if (comps.some((o) => o.w > 0.18 && o.w < 0.65 && o.h > 0.18 && o.h < 0.65 && o.x0 > c.x1 && o.x0 < c.x1 + S && Math.abs(pos(o.cx, o.cy) - 3) < 1.2)) d *= 1.5;
           items.push({ x: c.cx, y: c.cy, staff: si, d, rest: true, heads: [] });
@@ -639,10 +700,10 @@ export function readPage(gray, w0, h0, opt = {}) {
       const twoHoles = (c) => { let n = 0; for (const part of [0, 1]) { const ya = c.y0 + (part * (c.y1 - c.y0)) / 2, X = Math.min(c.x1, c.x0 + 1.4 * S); let hit = false; for (let y = Math.round(ya + 2); y < ya + (c.y1 - c.y0) / 2 - 1 && !hit; y++) { let was = 0, runs = 0; for (let x = c.x0; x <= X; x++) { const on = sym(x, y) ? 1 : 0; if (on && !was) runs++; was = on; } hit = runs > 1; } if (hit) n++; } return n === 2; };
       const inkAt = (y, x) => Math.min(g[(y - 5) * w + x], g[(y + 5) * w + x]) - Math.min(g[(y - 1) * w + x], g[y * w + x], g[(y + 1) * w + x]) > 22;
       const line = (y, x) => { let hit = 0, off = 0; for (let i = 0; i < 1.3 * S; i++) { const X = Math.round(x + i); if (X >= w - 1) break; if (inkAt(y, X)) hit++; else off++; } return hit > 0.3 * S && off > 0.12 * S; };
-      const put = (c, end, up, y) => { if (!sys.octaves[si].some((o) => Math.abs(o.y - y) < 0.8 * S && o.x1 > c.x0 + 0.8 * S && o.x0 < c.x0)) sys.octaves[si].push({ x0: c.x0 - 0.6 * S, x1: end + 0.6 * S, up, y, far: up ? s.top(c.cx) - y : y - s.top(c.cx) - 4 * S }); };
+      const put = (c, end, up, y) => { for (let i = items.length; i--;) if (items[i].heads.length && items[i].heads.every((z) => z.x > c.x0 - 2 && z.x < c.x1 + 2 && z.y > c.y0 - 2 && z.y < c.y1 + 2)) items.splice(i, 1); /* the 8 itself is not a note */ if (!sys.octaves[si].some((o) => Math.abs(o.y - y) < 0.8 * S && o.x1 > c.x0 + 0.8 * S && o.x0 < c.x0)) sys.octaves[si].push({ x0: c.x0 - 0.6 * S, x1: end + 0.6 * S, up, y, far: up ? s.top(c.cx) - y : y - s.top(c.cx) - 4 * S }); };
       for (const c of comps) {
-        if (!c.f || c.h < 0.9 || c.h > 2.8 || c.w < 0.45 || c.w > 4.8 || (pos(c.cx, c.cy) > -1.2 && pos(c.cx, c.cy) < 9.2) || c.y0 < 7 || c.y1 > h - 8) continue;
-        const o8 = classify(c.f, 'o'), eight = !!o8 && o8.d < 12; if (!eight && (c.k || !twoHoles(c) || (pos(c.cx, c.cy) > -2.5 && pos(c.cx, c.cy) < 10.5))) continue; const up = pos(c.cx, c.cy) < 0; let best = null;
+        if (!c.f || c.h < 0.9 || c.h > 2.8 || c.w < 0.45 || c.w > 4.8 || (pos(c.cx, c.cy) > -1.2 && pos(c.cx, c.cy) < 9.2) || c.y0 < 7 || c.y1 > h - 8 || c.y0 < s.top(c.cx) - 8 * S || c.y1 > s.top(c.cx) + 12 * S) continue; // (names and titles stand further away)
+        const o8 = classify(c.f, 'o'), eight = !!o8 && o8.d < 12; if (!eight && (c.k || !twoHoles(c) || (pos(c.cx, c.cy) > (o8?.d < 18 ? -1.6 : -2.5) && pos(c.cx, c.cy) < (o8?.d < 18 ? 9.6 : 10.5)))) continue; const up = pos(c.cx, c.cy) < 0; let best = null;
         for (let y = Math.round(c.y0 - 0.2 * S); y <= c.y1 + 0.2 * S; y++) for (const gap of c.w < 1.7 && !eight ? [0.2, 2.6] : [0.2]) { let x = c.x1 + gap * S, bad = 0, n = 0, end = 0; while (x < X1 && bad < 2) { if (line(y, x)) { n++; bad = 0; end = x + 1.3 * S; } else bad++; x += 1.3 * S; } if (n > 1 && (!best || n > best.n)) best = { y, n, end }; }
         let steps = [], mid = 0, even = 0, end = c.x1, dots = 0, len = 0;
         if (best) {
@@ -659,16 +720,34 @@ export function readPage(gray, w0, h0, opt = {}) {
         if (long) { let down = 0, over = 0; for (let x = end - 0.5 * S; x < end + 1.2 * S; x++) for (let t = 0.25 * S; t < 0.8 * S; t++) { if (sym(Math.round(x), Math.round(best.y + t))) down++; if (sym(Math.round(x), Math.round(best.y - t))) over++; }
           const side = down > 0.3 * S && over < 3 ? 1 : over > 0.3 * S && down < 3 ? -1 : Math.abs(c.cy - best.y) > 0.3 * S ? Math.sign(c.cy - best.y) : 0; if (side && (side > 0) !== up) continue; put(c, end, up, best.y); continue; }
         // over a single note there is only the 8 and a small hook
-        if (!eight) continue; let hook = null; for (const q of comps) if (q !== c && q.x0 > c.x1 && q.x0 < c.x1 + 3.2 * S && q.w < 0.9 && q.h > 0.45 && q.h < 1.6 && Math.abs(q.cy - c.cy) < 1.5 * S && (!hook || q.x0 < hook.x0)) hook = q;
+        if (!eight || o8.d > 8) continue; let hook = null; for (const q of comps) if (q !== c && q.x0 > c.x1 - 0.3 * S && q.x1 > c.x1 + 0.25 * S && q.x0 < c.x1 + 3.2 * S && q.w < 1.25 && q.h > 0.45 && q.h < 1.6 && !q.k && Math.abs(q.cy - c.cy) < 1.5 * S && (up ? q.y0 < c.cy + 0.3 * S : q.y1 > c.cy - 0.3 * S) && (!hook || q.x0 < hook.x0)) hook = q;
         if (hook) { const y = up ? hook.y0 : hook.y1; if (up ? y < c.cy + 0.3 * S : y > c.cy - 0.3 * S) put(c, hook.x1, up, Math.round(y)); }
       }
       // arcs, to recognise ties later
-      (sys.arcs ||= [])[si] = comps.filter((c) => c.w > 0.9 && c.h < 1.9 && c.n < 0.45 * c.w * c.h * S * S + 0.3 * S * S && c.w / c.h > 1.4).map((c) => ({ x0: c.x0, x1: c.x1, cy: c.cy, y0: c.y0, y1: c.y1 }));
+      (sys.arcs ||= [])[si] = comps.filter((c) => c.w > 0.9 && c.h < 1.9 && c.y1 - c.y0 >= 0.13 * S && c.n < 0.45 * c.w * c.h * S * S + 0.3 * S * S && c.w / c.h > 1.4).map((c) => ({ x0: c.x0, x1: c.x1, cy: c.cy, y0: c.y0, y1: c.y1 }));
+      // an arc cut to pieces by staff lines: try thin curves between two heads at the same height
+      const curve = (xa, xb, y, z0) => { if (xb - xa < 1.05 * S) return null;
+        const near = heads.filter((h) => h.x > xa - S && h.x < xb + S && Math.abs(h.y - y) < 4 * S), ox = Math.floor(xa) - 1, oy = Math.floor(y - 3.2 * S), cw = Math.ceil(xb) - ox + 3, seen = new Uint8Array(cw * Math.ceil(6.4 * S + 3));
+        const look = (X, Y) => { // 1 under a head, 2 line, 3 line without ink, 4 a sign, 5 ink, 6 nothing; +8 when free above and below
+          if (near.some((h) => Math.abs(h.x - X) < 0.75 * S && Math.abs(h.y - Y) < 0.6 * S)) return 1; const q = pos(X, Y), l = Math.round(q / 2) * 2;
+          if ((l >= 0 && l <= 8 || (l < 0 ? l >= z0 - 1 : l <= z0 + 1)) && Math.abs(q - l) * S / 2 < T / 2 + 2) return !ink(X, Y) && !ink(X, Y - 1) && !ink(X, Y + 1) ? 3 : 2;
+          return (comps[(at(X, Y) || at(X, Y - 1) || at(X, Y + 1)) - 1]?.k ? 4 : sym(X, Y) || sym(X, Y - 1) || sym(X, Y + 1) ? 5 : 6) + ([0.3, 0.46].every((e) => !sym(X, Math.round(Y - e * S)) && !sym(X, Math.round(Y + e * S))) ? 8 : 0); };
+        for (const side of [-1, 1]) for (let e = 0.3 * S; e < 1.15 * S; e += 2) for (let deep = 0.12 * S; deep < Math.min(1.5 * S, 0.15 * S + 0.3 * (xb - xa)); deep += 2) for (const a of [0, 0.4, 0.8, 1.2]) for (const z of [0, 0.4, 0.8]) {
+        const u0 = xa + a * S, u1 = xb - z * S, n = Math.max(10, Math.round((u1 - u0) / 2)); if (u1 - u0 < 1.05 * S) continue; let on = 0, all = 0, clear = 0, miss = 0, hop = Math.round(0.382 * n); while (hop > 1) { let a = n, b = hop; while (b) [a, b] = [b, a % b]; if (a === 1) break; hop--; }
+        for (let c = 1, i = hop % n; c < n && miss <= 0.12 * n; c++, i = (i + hop) % n) { const u = i / n, // jumps about, to give up early
+          X = Math.round(u0 + (u1 - u0) * u), Y = y + side * (e + deep * (1 - Math.abs(2 * u - 1) ** 2.4)), yy = Math.round(Y), at0 = (yy - oy) * cw + X - ox, v = (seen[at0] ||= look(X, yy)), t = v & 7;
+          if (t === 1 || t === 2) continue; if (t === 3) { miss++; continue; } all++; if (t === 4) miss += 2; /* a sign is no arc */ else if (t === 5) on++; else miss++; if (v & 8) clear++; }
+        if (miss <= 0.12 * n && all > 0.45 * n && all > 6 && on > 0.9 * all && clear > 0.8 * all) return { x0: u0, x1: u1, cy: y + side * (e + deep / 2), y0: y, y1: y, seen: true }; } };
+      const mine = items.filter((it) => it.staff === si && !it.rest), arcs = sys.arcs[si];
+      for (const it of mine) for (const z of it.heads) { let to = null, by, z0 = z.p; const outer = (l) => { for (const q of l) z0 = z.p < 4 ? Math.min(z0, q.p) : Math.max(z0, q.p); }; for (const o of mine) for (const q of o.heads) if (q.p === z.p && q.x > z.x + 1.2 * S && (!to || q.x < to.x)) { to = q; by = o; } if (to && to.x - z.x < 3.5 * S) { outer(it.heads); outer(by.heads); }
+        if (!to && x1 - z.x > 14 * S) continue; const xb = to ? to.x : x1 + 0.5 * S; if (arcs.some((a) => a.x0 > z.x - 0.3 * S && a.x0 < z.x + 1.6 * S && a.x1 < xb + 0.3 * S && a.x1 > xb - (to ? 1.6 : 3) * S && Math.abs(a.cy - z.y) < 1.5 * S)) continue;
+        if (to && (to.acc || to.x - z.x > 40 * S)) continue; const c = curve(z.x + 0.1 * S, xb - 0.1 * S, z.y, z0); if (c) arcs.push(c); }
     });
     for (const a of items) if (a.staff === 0) a.heads = a.heads.filter((z) => {
-      for (const c of items) if (c.staff === 1) { const i = c.heads.findIndex((q) => Math.abs(q.x - z.x) < 0.6 * S && Math.abs(q.y - z.y) < 0.4 * S); if (i >= 0) { if (z.p - 8 > -c.heads[i].p) return false; c.heads.splice(i, 1); } }
+      for (const c of items) if (c.staff === 1) { const i = c.heads.findIndex((q) => Math.abs(q.x - z.x) < 0.6 * S && Math.abs(q.y - z.y) < 0.4 * S); if (i >= 0) { if (z.p - 8 > -c.heads[i].p || (c.g % 1e5 && !(a.g % 1e5))) return false; c.heads.splice(i, 1); } }
       return true;
     });
+    if (st.length === 2) for (const f of [0, 1]) for (const m of sys.meters[f]) if (!sys.meters[1 - f].some((o) => Math.abs(o.x0 - m.x0) < 2 * S)) for (let i = items.length; i--;) if (items[i].staff !== f && items[i].x > m.x0 - 0.3 * S && items[i].x < m.x1 + 0.2 * S) items.splice(i, 1); // the same time stands on both staves
     for (let i = items.length; i--;) if (!items[i].rest && !items[i].heads.length) items.splice(i, 1);
     if (st.length === 1) sys.bars = sys.bars.filter((x) => !items.some((i) => i.stem && Math.abs(i.stem.x - x) < 0.35 * S));
     sys.S = S; sys.x1 = x1;
@@ -764,14 +843,14 @@ function settle(m, usual) {
   m.cols = cols.sort((a, b) => a.t - b.t); m.len = usual; m.last = m.cols.at(-1)?.t ?? 0; m.fixed = true;
 }
 // Turns the pages' symbols into notes with times, in quarters.
-export function toNotes(pages) {
+export function toNotes(pages, opt = {}) {
   const measures = [], systems = pages.flatMap((p) => p.systems).filter((s) => s.items.some((i) => i.heads.length));
   if (!systems.length) return { notes: [], measures: 0, bars: [], key: 0 };
   // the key is the same on most lines: trust the majority, unless it changes for several lines
   const keyOf = (s) => { const sure = s.keys.filter((v, i) => v !== undefined && !s.torn?.[i]), k = sure.length ? sure : s.keys.filter((v) => v !== undefined); return k.length > 1 && k[0] !== k[1] ? (Math.abs(k[0]) > Math.abs(k[1]) ? k[0] : k[1]) : k[0] || 0; };
   // both staves have to agree on a change of key or time in the middle of a line
   const agree = (s, l, same) => { const [a = [], b = []] = l || []; if (s.staves < 2) return a; return [...a, ...b].filter((t, i, all) => (i < a.length ? b : a).some((u) => Math.abs(u.x - t.x) < s.S && same(u, t)) && all.findIndex((u) => Math.abs(u.x - t.x) < s.S) === i); };
-  const turns = systems.map((s) => agree(s, s.turns, (u, t) => u.key === t.key)), read = systems.map(keyOf); let part = 0; const own = systems.map((s, i) => { const p = part; part += turns[i].length; return p; }), says = turns.flat();
+  const read = systems.map(keyOf), turns = systems.map((s, i) => { const l = agree(s, s.turns, (u, t) => u.key === t.key); if (l.length || !systems[i + 1] || read[i + 1] === read[i]) return l; const t = (s.turns || []).flat().find((t) => t.key === read[i + 1]); return t ? [t] : l; }); let part = 0; const own = systems.map((s, i) => { const p = part; part += turns[i].length; return p; }), says = turns.flat();
   const vote = (p, near) => { const n = read.map((v, i) => [v, i]).filter(([, i]) => own[i] === p && Math.abs(i - near) <= 2).map((q) => q[0]); if (p) n.push(says[p - 1].key); const c = (q) => n.filter((z) => z === q).length; return n.length ? n.reduce((b, q) => (c(q) > c(b) ? q : b), read[near] !== undefined && own[near] === p ? read[near] : n[0]) : 0; };
   const keys = systems.map((_, i) => vote(own[i], i));
   let meter = null;
@@ -796,8 +875,8 @@ export function toNotes(pages) {
           const oct = s.octaves?.[it.staff]?.find((o) => it.x > o.x0 && it.x < o.x1); z.st = st; z.midi = STEPS[pc] + (held[it.staff].get(st) ?? alt[pc]) + (Math.floor(st / 7) + 1 + (oct ? (oct.up ? 1 : -1) : 0)) * 12;
         }
       }
-      const cols = [];
-      for (const it of part) { const c = cols.at(-1); if (c && it.x - c.x < 0.8 * S && !(c.items.some((o) => o.staff === it.staff && !o.rest && !it.rest && o.stem && it.stem && o.stem.dir === it.stem.dir))) c.items.push(it); else cols.push({ x: it.x, items: [it] }); }
+      const cols = [], quick = (o) => !o.rest && o.g % 1e5 && o.d <= 0.25 && o.heads.every((z) => Math.abs(z.x - o.heads[0].x) < 0.3 * S); // six against eight: the hands play right after each other
+      for (const it of part) { const c = cols.at(-1); if (c && it.x - c.x < 0.8 * S && !(it.x - c.x > 0.36 * S && quick(it) && c.items.every((o) => o.staff !== it.staff && quick(o))) && !(c.items.some((o) => o.staff === it.staff && !o.rest && !it.rest && o.stem && it.stem && o.stem.dir === it.stem.dir))) c.items.push(it); else cols.push({ x: it.x, items: [it] }); }
       measures.push({ cols, sys: s, meter, ...clock(cols) });
     }
   });
@@ -821,16 +900,17 @@ export function toNotes(pages) {
     let len = Math.abs(m.len - usual) < 0.01 ? m.len : m.last < usual && (mi > 0 || m.len > usual) && mi < measures.length - 1 ? usual : m.len;
     if (Math.abs(m.len - usual) > 0.01 && mi && mi < measures.length - 1) odd++;
     for (const c of m.cols) for (const it of c.items) for (const z of it.heads) {
-      const k = it.staff + ':' + z.midi, prev = lastOf.get(k), arcs = m.sys.arcs[it.staff], S = m.sys.S;
+      const k = it.staff + ':' + z.st, prev = lastOf.get(k), arcs = m.sys.arcs[it.staff], S = m.sys.S;
       // a tie: same pitch right after, with an arc between the two heads (or an arc ending at this head after a line break)
-      const tied = prev && Math.abs(prev.note.q + prev.note.d - (T + c.t)) < 0.02 && (prev.sys === m.sys
+      const tied = prev && (!z.acc || z.midi === prev.midi) && Math.abs(prev.note.q + prev.note.d - (T + c.t)) < 0.02 && (prev.sys === m.sys
         ? arcs.some((a) => a.x0 > prev.x - 0.3 * S && a.x0 < prev.x + 1.6 * S && a.x1 < z.x + 0.3 * S && a.x1 > z.x - 1.6 * S && Math.abs(a.cy - z.y) < 1.5 * S)
         : prev.sys.arcs[it.staff].some((a) => a.x0 > prev.x - 0.3 * S && a.x0 < prev.x + 1.6 * S && a.x1 > prev.sys.x1 - 3 * S && Math.abs(a.cy - prev.y) < 1.5 * S));
-      if (tied) { prev.note.d += it.d; lastOf.set(k, { note: prev.note, x: z.x, y: z.y, sys: m.sys }); continue; }
+      if (tied) { prev.note.d += it.d; lastOf.set(k, { ...prev, x: z.x, y: z.y, sys: m.sys }); continue; }
       const note = { midi: z.midi, q: T + c.t, d: it.d, staff: m.sys.staves > 1 ? it.staff : 0 };
+      if (opt.debug) note.src = { sys: m.sys, x: z.x, y: z.y, it };
       if (note.midi < 21 || note.midi > 108) continue;
-      if (prev && prev.note.q === note.q) { prev.note.d = Math.max(prev.note.d, note.d); continue; } // two voices on one key
-      notes.push(note); lastOf.set(k, { note, x: z.x, y: z.y, sys: m.sys });
+      if (prev && prev.note.q === note.q && prev.midi === z.midi) { prev.note.d = Math.max(prev.note.d, note.d); continue; } // two voices on one key
+      notes.push(note); lastOf.set(k, { note, midi: z.midi, x: z.x, y: z.y, sys: m.sys });
     }
     T += len;
   });

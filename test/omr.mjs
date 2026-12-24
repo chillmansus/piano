@@ -25,7 +25,8 @@ for (let s = +from; s <= +to; s++) {
   const d = JSON.parse(readFileSync(`${dir}/s${s}.json`)), t0 = performance.now();
   const keep = process.env.KEEP && `${process.env.KEEP}/${level}${s}.json`, pages = keep && existsSync(keep) ? JSON.parse(readFileSync(keep)) : d.pages.map((p) => { const g = gunzipSync(Buffer.from(p.gz, 'base64')), q = degrade(g, p.w, p.h, { ...LEVELS[level], seed: s }); return readPage(level === 'clean' ? g : q.g, p.w, p.h); });
   if (keep && !existsSync(keep)) writeFileSync(keep, JSON.stringify(pages)); const got = toNotes(pages); ms += performance.now() - t0;
-  const want = d.truth.filter((n) => !n.tied), c = compare(want, got.notes), inb = inBars(d, want, got);
+  got.notes = got.notes.filter((n, i, l) => !l.some((o, j) => j < i && o.q === n.q && o.midi === n.midi)); // both hands on one key count once, as in the truth
+  const want = d.truth.filter((n) => !n.tied && n.midi > 20 && n.midi < 109), c = compare(want, got.notes), inb = inBars(d, want, got);
   if (d.truth[0].tags) for (const [i, j] of inb.pairs) for (const x of inb.A[i]) for (const t of x[2].tags) { // which signs go wrong?
     const o = (tags[t] ||= { n: 0, ok: 0, half: 0, late: 0, len: 0 }), hit = inb.B[j].find((y) => y[0] === x[0] && Math.abs(x[1] - y[1]) < 0.04); o.n++;
     if (hit) { o.ok++; if (Math.abs(hit[2].d - x[2].d) > 0.03) o.len++; } else if (inb.B[j].some((y) => Math.abs(x[1] - y[1]) < 0.04 && Math.abs(y[0] - x[0]) < 3 && !inb.A[i].some((z) => z[0] === y[0] && Math.abs(z[1] - y[1]) < 0.04))) o.half++; else if (inb.B[j].some((y) => y[0] === x[0])) o.late++; }
