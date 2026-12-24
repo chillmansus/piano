@@ -5,6 +5,7 @@ export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function open(port, dir, args = []) {
   mkdirSync(dir, { recursive: true });
   const c = spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}/profile`, '--no-first-run', '--mute-audio', ...args, 'about:blank'], { stdio: 'ignore' });
+  process.on('exit', () => c.kill()); // never leave a hidden browser behind when a test fails
   let page;
   for (let i = 0; i < 100 && !page; i++) { await wait(150); try { page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((p) => p.type === 'page'); } catch {} }
   const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r));

@@ -1,6 +1,7 @@
-// Cho app chạy khi không có mạng. Có mạng thì luôn lấy bản mới nhất, mạng chậm quá 3 giây thì dùng bản đã lưu.
-const CACHE = 'piano-1';
-const ASSETS = ['./', 'style.css', 'manifest.webmanifest', 'js/app.js', 'js/detector.js', 'js/songs.js', 'js/midi.js',
+// Lets the app run offline. Online it always takes the newest files; after 3 slow seconds it uses the saved ones.
+const CACHE = 'piano-2';
+const ASSETS = ['./', 'style.css', 'manifest.webmanifest', 
+  ...['app', 'detector', 'songs', 'midi', 'musicxml', 'import', 'omr', 'omr-glyphs', 'omr-worker', 'scenes', 'skins', 'gfx', 'particles', 'staff', 'glyphs', 'season', 'lessons', 'technique'].map((f) => `js/${f}.js`),
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

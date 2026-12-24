@@ -1,8 +1,8 @@
-// Nhận diện nốt piano (nhiều nốt cùng lúc) từ sóng âm.
-// Ý tưởng: mỗi phím có một "khuôn" phổ (nốt gốc + các bồi âm). Mỗi khung âm thanh
-// được giải thành tổng của các khuôn đó (NMF, khuôn cố định), ra độ mạnh từng phím.
-// Phím nào độ mạnh vọt lên thì coi như vừa được đánh.
-// File này không dùng API trình duyệt nên chạy test được bằng Node.
+// Hears piano notes, several at once, in a sound wave.
+// Every key has a spectrum template (the note and its overtones). Each frame of sound is split into a sum
+// of those templates (NMF with fixed templates), which gives a strength per key. A key whose strength jumps
+// was probably just struck. The jump then has to behave like a string: see stringLike().
+// No browser APIs in here, so it can be tested with Node.
 
 export const LOW = 21;   // A0
 export const HIGH = 108; // C8
@@ -29,7 +29,7 @@ class FFT {
     this.re = new Float32Array(n);
     this.im = new Float32Array(n);
   }
-  // Ghi |X[k]| vào out
+  // writes |X[k]| into out
   magnitude(x, win, out) {
     const { n, re, im, rev, cos, sin } = this;
     for (let i = 0; i < n; i++) { re[rev[i]] = x[i] * win[i]; im[i] = 0; }
@@ -49,7 +49,7 @@ class FFT {
   }
 }
 
-// Búp chính của cửa sổ Hann, d = khoảng cách tính bằng bin
+// Main lobe of the Hann window, d in bins
 function hannLobe(d) {
   d = Math.abs(d);
   if (d >= 2) return 0;
@@ -58,12 +58,16 @@ function hannLobe(d) {
   return Math.abs(Math.sin(Math.PI * d) / (Math.PI * d) / (1 - d * d));
 }
 
+const LOBE = Float32Array.from({ length: 13 }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * (i + 1)) / 14));
+export const LIMIT = { any: 0.6, want: 0.65, talk: 0.3 };
+
 export class PianoDetector {
-  constructor({ sampleRate, size = 8192, a4 = 440, sensitivity = 0.5 }) {
+  constructor({ sampleRate, size = 8192, a4 = 440, sensitivity = 0.5, pianoOnly = true }) {
     this.sampleRate = sampleRate;
     this.size = size;
-    this.expected = null; // Set các nốt bài đang chờ, nếu có
-    this.sensitivity = sensitivity; // 0 = khó tính, 1 = rất nhạy
+    this.expected = null; // Set of notes the song is waiting for, if any
+    this.pianoOnly = pianoOnly; // turn down voices, claps and other sounds
+    this.sensitivity = sensitivity; // 0 = strict, 1 = very sensitive
     this.fft = new FFT(size);
     this.win = new Float32Array(size);
     let s = 0;
@@ -71,7 +75,7 @@ export class PianoDetector {
       this.win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / size);
       s += this.win[i];
     }
-    for (let i = 0; i < size; i++) this.win[i] *= 2 / s; // sin biên độ 1 -> đỉnh 1
+    for (let i = 0; i < size; i++) this.win[i] *= 2 / s; // a sine of size 1 peaks at 1
     this.bins = Math.min(size / 2, Math.ceil((5500 * size) / sampleRate));
     this.mag = new Float32Array(this.bins);
     this.v = new Float32Array(this.bins);
@@ -81,27 +85,28 @@ export class PianoDetector {
     this.reset();
   }
 
-  setTuning(a4) {
+  setTuning(a4, learned = false) {
+    if (!learned) { this.base = a4; this.tuned = []; }
     this.a4 = a4;
     const binHz = this.sampleRate / this.size;
     this.tpl = [];
     for (let n = 0; n < NOTES; n++) {
       const midi = LOW + n, f0 = midiToFreq(midi, a4);
-      const B = 0.00012 * 2 ** (Math.abs(midi - 45) / 14); // dây đàn hơi lệch bồi âm
+      const B = 0.00012 * 2 ** (Math.abs(midi - 45) / 14); // strings are slightly sharp in their overtones
       const acc = new Map();
       for (let h = 1; h <= 24; h++) {
         const f = h * f0 * Math.sqrt(1 + B * h * h);
         const c = f / binHz;
         if (c > this.bins - 3) break;
         let amp = h ** -0.75 * Math.exp(-(f - f0) / 2600);
-        if (f < 110) amp *= (f / 110) ** 1.5; // loa/micro nhỏ gần như mất nốt gốc trầm
+        if (f < 110) amp *= (f / 110) ** 1.5; // small microphones lose the deep fundamentals
         for (let k = Math.max(1, Math.ceil(c - 2)); k <= c + 2; k++) {
           const w = amp * hannLobe(k - c);
           if (w > 1e-3) acc.set(k, Math.max(acc.get(k) || 0, w));
         }
       }
       const idx = Uint16Array.from([...acc.keys()].sort((a, b) => a - b));
-      const w = Float32Array.from(idx, (k) => Math.sqrt(acc.get(k))); // cùng thang căn bậc 2 với phổ
+      const w = Float32Array.from(idx, (k) => Math.sqrt(acc.get(k))); // same square-root scale as the spectrum
       let sum = 0;
       for (const x of w) sum += x;
       for (let i = 0; i < w.length; i++) w[i] /= sum;
@@ -110,29 +115,77 @@ export class PianoDetector {
   }
 
   reset() {
-    this.hist = [];        // độ mạnh các khung gần đây
+    this.hist = [];        // strengths of the latest frames
     this.held = new Uint8Array(NOTES);
     this.lastOn = new Float64Array(NOTES).fill(-1e9);
     this.peak = new Float32Array(NOTES);
-    this.noise = 0;
+    this.refused = [];     // when something was turned down for not being a piano
     this.act.fill(0);
   }
 
-  // Bồi âm của một nốt thấp hơn vừa đánh rất dễ bị tưởng là nốt cao hơn nó 1-2 quãng tám.
+  // Overtones of a lower note that was just struck are easily taken for a note 1-2 octaves higher.
   ghost(n, cur, t) {
     for (const d of [12, 19, 24, 28]) {
       const m = n - d;
       if (m < 0 || t - this.lastOn[m] >= 250) continue;
-      // Bài đang chờ đúng cả hai nốt này thì dễ tính hơn, nếu không sẽ sót quãng tám.
+      // If the song wants both of these notes be kinder, or octaves would be missed.
       const both = this.expected?.has(LOW + n) && this.expected.has(LOW + m);
       if (cur[n] < cur[m] * (both ? 0.2 : 0.45)) return true;
     }
     return false;
   }
 
-  // samples: `size` mẫu mới nhất. t: thời gian (ms).
-  // Trả về { level, onsets:[{midi,strength}], active:[midi], act }
+  accept(samples, midi, t) {
+    this.sure = true; if (!this.pianoOnly) return true;
+    // While somebody talks, sounds get turned down all the time. Be stricter then, except for the notes the song wants.
+    this.refused = this.refused.filter((x) => t - x < 1200);
+    const talk = Math.min(1, this.refused.length / 12), limit = this.expected?.has(midi) ? LIMIT.want : LIMIT.any - LIMIT.talk * talk;
+    const score = this.stringLike(samples, midi), ok = score < limit; if (!ok) this.refused.push(t);
+    this.sure = score < 0.25 && this.refused.length < 4; return ok; // `sure` is good enough to call a note wrong
+  }
+
+  // A struck string starts suddenly and then holds one steady pitch. A voice slides from pitch to pitch, swells
+  // slowly and rarely lands exactly on a key. Follow each overtone over the last 130 ms and score that:
+  // near 0 is a string, above 1 is something else.
+  stringLike(samples, midi) {
+    const sr = this.sampleRate, hop = Math.round(sr * 0.0025), len = 13, count = Math.min(52, Math.floor(samples.length / hop)), f0 = midiToFreq(midi, this.a4);
+    const B = 0.00012 * 2 ** (Math.abs(midi - 45) / 14), parts = [], start = samples.length - count * hop, br = new Float64Array(count), bi = new Float64Array(count);
+    for (let h = 1; h <= 8; h++) {
+      const f = h * f0 * Math.sqrt(1 + B * h * h); if (f > 4500) break;
+      const w = (2 * Math.PI * f) / sr, cw = Math.cos(w), sw = Math.sin(w); let c = 1, s = 0, o = start; // shift this overtone down to 0 Hz
+      for (let k = 0; k < count; k++) {
+        let re = 0, im = 0; for (let i = 0; i < hop; i++, o++) { const x = samples[o]; re += x * c; im -= x * s; const t = c * cw - s * sw; s = s * cw + c * sw; c = t; }
+        const g = 1.5 - 0.5 * (c * c + s * s); c *= g; s *= g; br[k] = re; bi[k] = im;
+      }
+      const m = [], a = [];
+      for (let k = 0; k + len <= count; k += 2) { let re = 0, im = 0; for (let i = 0; i < len; i++) { const v = LOBE[i]; re += br[k + i] * v; im += bi[k + i] * v; } m.push(Math.hypot(re, im)); a.push(Math.atan2(im, re)); }
+      let top = 0; for (let i = 1; i < m.length; i++) if (m[i] > m[top]) top = i;
+      let from = top; while (from > 0 && m[from - 1] > m[top] * 0.5) from--; from = Math.min(from, m.length - 4);
+      const N = m.length - from, mid = (N - 1) / 2, ph = [a[from]]; for (let i = 1; i < N; i++) { let d = a[from + i] - a[from + i - 1]; d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI; ph.push(ph[i - 1] + d); }
+      let mean = 0, sxy = 0, sxx = 0; for (let i = 0; i < N; i++) { mean += ph[i] / N; sxy += (i - mid) * ph[i]; sxx += (i - mid) ** 2; } const k = sxy / sxx;
+      let co = 0, si = 0, W = 0; for (let i = 0; i < N; i++) { const e = ph[i] - mean - k * (i - mid), v = m[from + i]; co += v * Math.cos(e); si += v * Math.sin(e); W += v; }
+      parts.push({ top: m[top], wobble: 1 - Math.hypot(co, si) / (W || 1), off: 1200 * Math.log2(Math.max(0.5, 1 + ((k / (2 * Math.PI)) * 200) / f)), before: m[0] / (m[top] || 1) });
+    }
+    const top = Math.max(...parts.map((p) => p.top)); let W = 0, wobble = 0, cents = 0, before = 0, off = 0;
+    for (const p of parts) { if (p.top < top * 0.08) continue; const w = Math.sqrt(p.top); W += w; wobble += w * p.wobble; cents += w * Math.min(200, Math.abs(p.off)); off += w * p.off; before += w * p.before; }
+    if (midi > 47 && midi < 85 && wobble / W < 0.03 && before / W < 0.4 && Math.abs(off / W) < 60 && this.refused.length < 3) this.learnTuning(off / W);
+    const low = midi < 45 ? 0.4 : 1; // deep strings beat against each other and are read less exactly
+    return low * (wobble / W / 0.13 + Math.max(0, cents / W - 8) / 45) + Math.max(0, before / W - 0.35) * 0.7;
+  }
+
+  // Many pianos sit a little flat or sharp. Steady notes show by how much, and the templates follow.
+  learnTuning(cents) {
+    this.tuned.push(cents); if (this.tuned.length > 9) this.tuned.shift(); if (this.tuned.length < 5) return;
+    const s = [...this.tuned].sort((a, b) => a - b), mid = s[s.length >> 1], spread = s.map((v) => Math.abs(v - mid)).sort((a, b) => a - b)[s.length >> 1];
+    if (Math.abs(mid) < 6 || spread > 7) return;
+    const next = this.a4 * 2 ** (mid / 1200); if (Math.abs(1200 * Math.log2(next / this.base)) < 55) this.retune = next;
+    this.tuned = [];
+  }
+
+  // samples: the newest `size` samples. t: time in ms.
+  // Returns { level, onsets:[{midi,strength,sure}], active:[midi], act }
   process(samples, t) {
+    if (this.retune) { this.setTuning(this.retune, true); this.retune = 0; this.hist = []; }
     const { bins, mag, v, rec, act, tpl } = this;
     let e = 0;
     const tail = this.size >> 2;
@@ -142,7 +195,7 @@ export class PianoDetector {
     this.fft.magnitude(samples, this.win, mag);
     for (let k = 0; k < bins; k++) v[k] = Math.sqrt(mag[k]);
 
-    // sàn nhiễu theo từng vùng tần số: trừ mức trung vị cục bộ
+    // noise floor per region: subtract the local level
     const block = 48;
     for (let b = 0; b < bins; b += block) {
       const end = Math.min(bins, b + block);
@@ -151,7 +204,7 @@ export class PianoDetector {
       for (let k = b; k < end; k++) v[k] = Math.max(0, v[k] - floor);
     }
 
-    // NMF với khuôn cố định, khoảng cách KL
+    // NMF with fixed templates, KL distance
     let total = 0;
     for (let k = 0; k < bins; k++) total += v[k];
     act.fill(total / NOTES + 1e-9);
@@ -185,18 +238,18 @@ export class PianoDetector {
     const onsets = [], active = [];
     for (let n = 0; n < NOTES; n++) {
       const a = cur[n];
-      // Nốt vừa đánh còn đang "đầy" dần trong cửa sổ phân tích, nên chỉ xét đánh lại
-      // khi độ mạnh tăng so với lúc đã ổn định.
+      // A fresh note is still filling the analysis window, so a repeat only counts
+      // when the strength rises from its settled level.
       const settled = this.lastOn[n] + 180;
       let low = a;
       for (const h of this.hist) if (h.t > settled && h.act[n] < low) low = h.act[n];
       const strong = a > absMin && a > max * relMin;
       const rise = a - low;
-      if (strong && rise > absMin * 0.6 && rise > a * 0.3 && t > settled && !this.ghost(n, cur, t)) {
+      if (strong && rise > absMin * 0.6 && rise > a * 0.3 && t > settled && !this.ghost(n, cur, t) && this.accept(samples, LOW + n, t)) {
         this.lastOn[n] = t;
         this.held[n] = 1;
         this.peak[n] = a;
-        onsets.push({ midi: LOW + n, strength: a });
+        onsets.push({ midi: LOW + n, strength: a, sure: this.sure });
       }
       if (this.held[n]) {
         if (a > this.peak[n]) this.peak[n] = a;

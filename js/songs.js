@@ -1,5 +1,6 @@
 // Built-in songs, all old or folk music that is free of copyright.
-// Each word is "note:beats", + joins a chord, R is a rest.
+// Each word is "note:beats", + joins a chord, R is a rest. ( starts a slur and ) ends it, ! is staccato,
+// * is played but not waited for (the middle of a glissando).
 const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 export const parsePitch = (s) => {
   const [, n, acc, oct] = /^([A-G])(#|b)?(\d)$/.exec(s);
@@ -8,14 +9,15 @@ export const parsePitch = (s) => {
 function line(text, hand, spb, unit) {
   const out = []; let beat = 0;
   for (const tok of text.trim().split(/[\s|]+/).filter(Boolean)) {
-    const [p, len] = tok.split(':'), d = Number(len || 1);
-    if (p !== 'R') for (const x of p.split('+')) out.push({ midi: parsePitch(x), t: beat * spb, d: d * spb * 0.94, hand, q: beat * unit, l: d * unit });
+    const m = (tok.includes('(') ? 's' : '') + (tok.includes(')') ? 'e' : '') + (tok.includes('!') ? '.' : ''), free = tok.includes('*');
+    const [p, len = '1'] = tok.replace(/[()!*]/g, '').split(':'), [up, under = 1] = len.split('/').map(Number), d = up / under;
+    if (p !== 'R') for (const x of p.split('+')) out.push({ midi: parsePitch(x), t: beat * spb, d: d * spb * (m.includes('.') ? 0.4 : 0.94), hand, q: beat * unit, l: d * unit, ...(m && { m }), ...(free && { free }) });
     beat += d;
   }
   return out;
 }
 // unit: quarter notes per beat as written here. bar: quarter notes in a bar. beat: which notes share a beam.
-const song = (title, bpm, right, left, { unit = 1, bar = 4, beat = 1, key = 0, by = '', level = 1 } = {}) => {
+export const song = (title, bpm, right, left, { unit = 1, bar = 4, beat = 1, key = 0, by = '', level = 1 } = {}) => {
   const spb = 60 / bpm;
   return { id: title, title, by, level, bar, beat, key, spq: spb / unit, notes: [...line(right, 'R', spb, unit), ...line(left, 'L', spb, unit)].sort((a, b) => a.t - b.t || a.midi - b.midi) };
 };

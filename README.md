@@ -1,10 +1,28 @@
 # Piano
 
-App luyện piano kiểu nốt rơi. Nốt rơi tới bàn phím thì đứng chờ, app nghe đàn qua micro (hoặc cáp MIDI) và chỉ chạy tiếp khi đánh đúng nốt.
+A piano practice app that runs in the browser: https://chillmansus.github.io/piano/
 
-Mở trên điện thoại: https://chillmansus.github.io/piano/, rồi chọn "Thêm vào màn hình chính".
+Notes fall towards the keys, or real sheet music glides past a line. The app listens through the microphone
+and waits until you play the right note.
 
-- Chạy trên máy tính: `python serve.py`
-- Âm thanh chỉ được xử lý ngay trên máy, không gửi đi đâu.
-- Bài mẫu là nhạc cổ hoặc dân gian đã hết bản quyền.
-- `test/` là các bài kiểm tra, cần Windows, Node và Chrome.
+## What it does
+- **Two views:** falling notes, or a grand staff that moves sideways.
+- **Add sheet music:** a photo, scan, PDF, MusicXML or MIDI file becomes a song you can play. Reading pictures is
+  not perfect, so listen once and compare. Opening a PDF needs the internet.
+- **Song notes:** key, time, style, and the techniques in the song with the bars they are in.
+- **Technique exercises:** legato, slurs, staccato, trills, slides and more.
+- **Piano only:** voices, claps and bumps are turned down, and the app follows a piano that is slightly out of tune.
+- **Themes:** 100 backgrounds and 100 note styles. They follow the date by themselves, or you pick your own.
+
+## Put it on a phone
+- **iPhone:** open the link in Safari, tap Share, then Add to Home Screen.
+- **Android:** open the link in Chrome, then tap Install the app.
+
+Songs and settings stay on the device. Sound is never recorded or sent anywhere.
+
+## Run it on a computer
+`python serve.py`, then open http://localhost:8765. No build step.
+
+Tests are in `test/`. They need Node, Chrome and, for piano sounds, Windows.
+
+Music symbols come from the Leland font (SIL Open Font License). PDF files are opened with pdf.js (Apache 2.0).

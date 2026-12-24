@@ -1,4 +1,5 @@
-import { PianoDetector } from '../js/detector.js';
+import { PianoDetector, LIMIT } from '../js/detector.js';
+if (process.env.LIMIT) { const [any, want, talk] = process.env.LIMIT.split(',').map(Number); Object.assign(LIMIT, { any, want, talk }); }
 import { loadProgram } from './piano-samples.mjs';
 const SR = 48000, HOP = 960, SIZE = 8192;
 let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);

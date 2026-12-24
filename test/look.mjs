@@ -1,0 +1,15 @@
+// Walks through every screen at one size and saves pictures. node look.mjs <port> <dir> <w> <h> [phone]
+import { open, wait } from './chrome.mjs';
+const [port, dir, w, h, touch] = process.argv.slice(2), p = await open(+port, dir, ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']);
+await p.send('Emulation.setDeviceMetricsOverride', { width: +w, height: +h, deviceScaleFactor: touch ? 2 : 1, mobile: !!touch }); if (touch) await p.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+const layout = (n) => p.ev(`(()=>{const bad=[];for(const e of document.querySelectorAll('button,select,input,h1,h2,label')){if(!e.offsetParent||e.closest('#groups,#grid'))continue;const r=e.getBoundingClientRect();if(!r.width||getComputedStyle(e).visibility==='hidden')continue;if(r.left<-1||r.right>innerWidth+1)bad.push((e.id||e.textContent.trim().slice(0,20))+' off screen');if(e.scrollWidth>e.clientWidth+2&&e.tagName==='BUTTON')bad.push((e.id||e.textContent.trim().slice(0,20))+' cut');if(${!!touch}&&e.tagName==='BUTTON'&&r.height<38)bad.push((e.id||e.textContent)+' small '+Math.round(r.height))}return bad.join(', ')||'ok'})()`).then((r) => console.log(`${w}x${h} ${n}:`, r));
+const click = (s) => p.ev(`document.querySelector(${JSON.stringify(s)}).click()`), shot = (n) => p.shot(`${dir}/${n}.png`);
+await p.go('http://127.0.0.1:8765/'); await p.until('window.__piano'); await p.ev('localStorage.clear();location.reload()'); await wait(400); await p.until('window.__piano'); await wait(900); await shot('1home'); await layout('home');
+await click('#songs .open'); await wait(300); await shot('2card'); await layout('card');
+await click('#cardGo'); await p.until('__piano().listening'); await wait(1800); await shot('3fall'); await layout('player');
+await click('#view'); await wait(400); await shot('4staff'); await click('#tune'); await wait(200); await click('#mode [data-v=demo]'); await click('#cardGo'); await wait(4200); await shot('5demo');
+await click('#top .themes'); await wait(2200); await shot('6themes'); await layout('themes'); await click('#kind [data-v=skin]'); await wait(1600); await shot('7skins'); await click('#themes .close');
+await click('#top .settings'); await wait(200); await shot('8settings'); await layout('settings'); await click('#settings .close'); await click('#notes'); await wait(200); await shot('11about'); await layout('about'); await click('#about .close'); await click('#goHome'); await wait(300);
+await click('#home .themes'); await wait(2600); await shot('9preview'); await click('#themes .close'); await click('#free'); await click('#cardGo'); await wait(500); await shot('10free');
+await click('#goHome'); await wait(300); await p.ev(`[...document.querySelectorAll('#lessons .open')][1].click()`); await wait(200); await shot('12lesson'); await click('#cardGo'); await wait(1900); await p.ev(`__piano().view==='staff'||document.getElementById('view').click()`); await wait(300); await shot('13slurs');
+console.log(`${w}x${h} errors:`, p.errors.join('\n') || 'none', '| shaders:', JSON.stringify(await p.ev('__piano().shaderErrors'))); await p.close();

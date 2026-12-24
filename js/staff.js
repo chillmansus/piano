@@ -79,9 +79,10 @@ export function engrave(song) {
     if (list.length || staves[1 - s].length) fill(busy, bars.at(-1));
     chords.push(...mine, ...rests);
   });
+  const slurs = []; for (const s of [0, 1]) { const at = new Map(); for (const c of chords) if (c.s === s && c.heads) for (const h of c.heads) if (!h.tiedFrom) at.set(h.n, c); let open = null; for (const { n } of notes) { const c = at.get(n); if (!c || !n.m) continue; if (n.m.includes('e') && open) { slurs.push({ a: open, b: c, s }); open = null; } if (n.m.includes('s')) open = c; } }
   chords.sort((p, r) => p.t - r.t);
   const gaps = pairs.slice(1).map((p, i) => p[1] - pairs[i][1]).filter((g) => g > 0.03).sort((x, y) => x - y);
-  return { key, bars: bars.map((q) => time(q)), chords, tight: gaps[Math.floor(gaps.length * 0.12)] || 0.5, long: Math.max(0, ...chords.map((c) => (c.l || 0) * spq)) + 1 };
+  return { key, slurs, bars: bars.map((q) => time(q)), chords, tight: gaps[Math.floor(gaps.length * 0.12)] || 0.5, long: Math.max(0, ...chords.map((c) => (c.l || 0) * spq)) + 1 };
 }
 
 const paths = {};
@@ -89,13 +90,13 @@ const outline = (k) => (paths[k] ??= new Path2D(OUTLINES[k]));
 const INK = { light: { paper: 'rgba(250,246,236,.94)', solid: '#faf6ec', ink: '#1b1a1e', line: '#8d8779', R: '#c2410c', L: '#1d5fbf', good: '#0f8a4a' }, dark: { paper: 'rgba(9,12,18,.72)', solid: '#0b0f16', ink: '#f2f0ea', line: '#7c8494', R: '#ffb54a', L: '#6fb8ff', good: '#62e39a' } };
 
 // state(note) says 'next', 'hit', 'past', 'off' (other hand) or ''.
-export function drawStaff(g, e, { W, H, songT, state, name, paper, glowR }) {
+export function drawStaff(g, e, { W, H, songT, state, name, paper, glowR, bleed = 0 }) {
   const c = INK[paper] || INK.light, sp = Math.max(5.5, Math.min(13, H / 27, W / 32)), y0 = Math.round(H / 2 - 7 * sp), tops = [y0, y0 + 10 * sp];
   const pps = Math.max(80, Math.min(sp * 26, (2.5 * sp) / e.tight)), keyW = Math.abs(e.key) * sp, leftW = Math.round(sp * 4.6 + keyW), px = Math.round(Math.max(leftW + sp * 4, W * 0.26));
   const X = (t) => px + (t - songT) * pps, Y = (s, step) => tops[s] + ((TOP[s] - step) * sp) / 2;
   const glyph = (k, x, y, color, scale = 1) => { const f = (sp / 250) * scale; g.save(); g.translate(x, y); g.scale(f, -f); g.fillStyle = color; g.fill(outline(k)); g.restore(); };
   const pt = y0 - 6.2 * sp, pb = tops[1] + 10.4 * sp;
-  g.fillStyle = c.paper; g.fillRect(0, pt, W, pb - pt);
+  g.fillStyle = c.paper; g.fillRect(-bleed, pt, W + bleed, pb - pt);
   g.fillStyle = c.line; for (const t of tops) for (let i = 0; i < 5; i++) g.fillRect(0, Math.round(t + i * sp), W, 1);
   const bottom = tops[1] + 4 * sp;
   for (const t of e.bars) { const x = X(t) - sp * 1.5; if (x > leftW && x < W) g.fillRect(Math.round(x), y0, 1.2, bottom - y0 + 1); }
@@ -126,6 +127,7 @@ export function drawStaff(g, e, { W, H, songT, state, name, paper, glowR }) {
       if (h.sign) glyph(h.sign, hx - sp * (1.25 + (signs++ % 3) * 0.95), y, col);
       if (ch.dot) { g.fillStyle = col; g.beginPath(); g.arc(x + hw * 0.95 + (side && ch.up ? hw : 0), y - (h.step % 2 === TL % 2 ? sp / 2 : 0), sp * 0.2, 0, 7); g.fill(); }
       if (h.tiedFrom) { const xa = X(h.tiedFrom.tiedFrom ? ch.t : h.n.t) + hw * 0.6, xb = x - hw * 0.6, d = ch.up ? 1 : -1; if (xb > xa) { g.strokeStyle = c.ink; g.lineWidth = sp * 0.14; g.beginPath(); g.moveTo(xa, y + d * sp * 0.6); g.quadraticCurveTo((xa + xb) / 2, y + d * sp * 1.6, xb, y + d * sp * 0.6); g.stroke(); } }
+      if (h.n.m?.includes('.') && h === (ch.up ? low : top)) { g.fillStyle = col; g.beginPath(); g.arc(x, y + (ch.up ? 1.15 : -1.15) * sp, sp * 0.2, 0, 7); g.fill(); }
       if (!h.tiedFrom) spots.push({ n: h.n, x, y });
     }
     if (ch.base < 4) {
@@ -152,9 +154,14 @@ export function drawStaff(g, e, { W, H, songT, state, name, paper, glowR }) {
     for (let n = 1; n < 3; n++) L.forEach((ch, i) => { const deep = (k) => L[k] && L[k].base < 0.5 / n + 0.01 - (n > 1 ? 0.1 : 0) && L[k].base <= 0.5 / 2 ** n + 0.001; if (!deep(i)) return; if (deep(i + 1)) bar(xs[i] - 0.7, xs[i + 1] + 0.7, n); else if (!deep(i - 1)) bar(i ? xs[i] - sp * 1.1 : xs[i], i ? xs[i] : xs[i] + sp * 1.1, n); });
     g.globalAlpha = 1;
   }
+  g.strokeStyle = c.ink; g.lineWidth = sp * 0.16;
+  for (const v of e.slurs) {
+    const xa = X(v.a.t), xb = X(v.b.t); if (xb < 0 || xa > W) continue; const under = v.a.up && v.b.up, d = under ? 1 : -1, y = (ch) => Y(v.s, under ? ch.heads[0].step : ch.heads.at(-1).step) + d * (ch.up === under ? 1 : 4.1) * sp;
+    const ya = y(v.a), yb = y(v.b), lift = Math.min(3.2 * sp, sp + (xb - xa) * 0.12); g.beginPath(); g.moveTo(xa, ya); g.bezierCurveTo(xa + (xb - xa) * 0.25, ya + d * lift, xb - (xb - xa) * 0.25, yb + d * lift, xb, yb); g.stroke();
+  }
   // clefs and key stay in place while the music slides under them
   const cover = g.createLinearGradient(leftW - sp, 0, leftW + sp * 1.4, 0); cover.addColorStop(0, c.solid); cover.addColorStop(1, paper === 'dark' ? 'rgba(11,15,22,0)' : 'rgba(250,246,236,0)');
-  g.fillStyle = cover; g.fillRect(0, pt, leftW + sp * 1.4, pb - pt);
+  g.fillStyle = cover; g.fillRect(-bleed, pt, leftW + bleed + sp * 1.4, pb - pt);
   g.fillStyle = c.line; for (const t of tops) for (let i = 0; i < 5; i++) g.fillRect(0, Math.round(t + i * sp), leftW + sp * 1.4, 1);
   g.fillStyle = c.ink; g.fillRect(0, y0, 2.5, bottom - y0 + 1);
   glyph('E050', sp * 0.9, tops[0] + 3 * sp, c.ink); glyph('E062', sp * 0.9, tops[1] + sp, c.ink);

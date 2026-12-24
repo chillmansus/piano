@@ -1,71 +1,131 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Piano</title>
-<meta name="claude:search" content="App luyện piano kiểu nốt rơi, giống Synthesia hay Simply Piano. Nốt rơi xuống bàn phím rồi đứng chờ, micro nghe tiếng đàn và bài chỉ chạy tiếp khi đánh đúng nốt. Có bài mẫu, mở file MIDI, nghe mẫu, đánh tự do hiện tên nốt. Nền xanh đậm, nốt vàng và xanh dương.">
-<meta name="description" content="Luyện piano kiểu nốt rơi: đánh đúng thì bài mới chạy tiếp.">
-<meta name="theme-color" content="#1c2d2a">
+<meta name="description" content="Learn piano with falling notes or gliding sheet music. The app listens and waits until you play the right note.">
+<meta name="theme-color" content="#0b0e14">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Piano">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
-<header>
-  <div class="group first">
-    <select id="song" aria-label="Chọn bài"></select>
-    <button id="import" title="Mở file .mid trên máy">Mở file MIDI</button>
-    <input id="file" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
+<body class="home">
+<svg hidden>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path class="f" d="M8 5.2v13.6a.6.6 0 0 0 .9.5l11-6.8a.6.6 0 0 0 0-1l-11-6.8a.6.6 0 0 0-.9.5z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path class="f" d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2.4-5.3M5 4.5v4.2h4.2"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M17.5 6l-7 6 7 6zM6.5 6v12"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6.5 6l7 6-7 6zM17.5 6v12"/></symbol>
+  <symbol id="i-loop" viewBox="0 0 24 24"><path d="M4 11V9.500a3 3 0 0 1 3-3h12M16 3.500l3 3-3 3M20 13v1.500a3 3 0 0 1-3 3H5M8 20.500l-3-3 3-3"/></symbol>
+  <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-theme" viewBox="0 0 24 24"><path d="M12 3.500l1.900 5.600 5.600 1.900-5.600 1.900L12 18.500l-1.900-5.600L4.500 11l5.600-1.900zM19 16.500v4M17 18.500h4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.200 2.200M16.200 16.200l2.200 2.200M18.400 5.600l-2.200 2.200M7.800 16.200l-2.200 2.200"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.500" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v2.500"/></symbol>
+  <symbol id="i-sheet" viewBox="0 0 24 24"><path d="M3 6h18M3 10h18M3 14h18M3 18h18"/><ellipse class="f" cx="9" cy="16" rx="2.600" ry="2"/><path d="M11.400 16V6.500"/></symbol>
+  <symbol id="i-fall" viewBox="0 0 24 24"><rect class="f" x="4" y="4" width="4" height="8" rx="1"/><rect class="f" x="10" y="8" width="4" height="7" rx="1"/><rect class="f" x="16" y="3" width="4" height="6" rx="1"/><path d="M3 20h18"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.500c-2-1.500-4.500-2-8-2v13c3.500 0 6 .5 8 2 2-1.500 4.500-2 8-2v-13c-3.500 0-6 .5-8 2zM12 6.500v13"/></symbol>
+  <symbol id="i-bin" viewBox="0 0 24 24"><path d="M5 7h14M9.500 7V4.500h5V7M7 7l.8 12.500h8.400L17 7"/></symbol>
+</svg>
+<canvas id="fx" aria-hidden="true"></canvas>
+<canvas id="stage" aria-label="Notes and keyboard"></canvas>
+
+<header id="top">
+  <div class="left"><button class="icon" id="goHome" aria-label="Back to songs"><svg><use href="#i-back"/></svg></button><div id="title"><b id="songTitle"></b><span id="songBy"></span></div></div>
+  <div class="transport songonly" role="group" aria-label="Playback">
+    <button class="icon" id="restart" aria-label="Start over"><svg><use href="#i-restart"/></svg></button>
+    <button class="icon" id="back" aria-label="Back one note"><svg><use href="#i-prev"/></svg></button>
+    <button class="icon go" id="play" aria-label="Play"><svg><use href="#i-play"/></svg></button>
+    <button class="icon" id="skip" aria-label="Skip this note"><svg><use href="#i-next"/></svg></button>
+    <button class="icon" id="loop" aria-label="Loop from here"><svg><use href="#i-loop"/></svg><em id="loopText"></em></button>
+    <button class="icon" id="notes" aria-label="About this song and its techniques" title="About this song and its techniques"><svg><use href="#i-book"/></svg></button>
   </div>
-  <div class="seg" id="mode" role="group" aria-label="Chế độ">
-    <button data-v="practice">Luyện</button><button data-v="demo">Nghe mẫu</button><button data-v="free">Đánh tự do</button>
+  <div class="right">
+    <button class="icon" id="source" aria-live="polite"><i id="meter"></i><svg><use href="#i-mic"/></svg><span id="sourceText"></span></button>
+    <button class="icon songonly" id="tune" aria-label="Practice options"><svg><use href="#i-tune"/></svg></button>
+    <button class="icon songonly" id="view" aria-label="Show sheet music"><svg><use href="#i-sheet"/></svg></button>
+    <button class="icon themes" aria-label="Themes"><svg><use href="#i-theme"/></svg></button>
+    <button class="icon settings" aria-label="Settings"><svg><use href="#i-gear"/></svg></button>
   </div>
-  <div class="group songonly" id="tune">
-    <div class="seg" id="hand" role="group" aria-label="Tay luyện">
-      <button data-v="L">Trái</button><button data-v="LR">Hai tay</button><button data-v="R">Phải</button>
-    </div>
-    <label class="speed">Tốc độ <input id="speed" type="range" min="25" max="150" step="5"><output id="speedOut"></output></label>
-  </div>
-  <div class="group end">
-    <button id="source" aria-live="polite"><i id="meter"></i><span id="sourceText"></span></button>
-    <button id="openSettings">Cài đặt</button>
-  </div>
+  <div id="bar" class="songonly" role="slider" tabindex="0" aria-label="Position in the song" aria-valuemin="0" aria-valuemax="100"><b id="loopMark"></b><i id="fill"></i></div>
 </header>
-<main>
-  <canvas id="stage" aria-label="Nốt rơi và bàn phím"></canvas>
-  <div id="heard" aria-live="off"></div>
-  <div id="card" hidden><h1 id="cardTitle"></h1><p id="cardText"></p><button id="cardGo" class="primary"></button></div>
+
+<div id="heard" aria-live="off"></div>
+<button id="hint" hidden></button>
+
+<section id="card" hidden>
+  <h1 id="cardTitle"></h1><p id="cardText"></p>
+  <div id="options">
+    <div class="seg" id="mode" role="group" aria-label="Mode"><button data-v="practice">I play</button><button data-v="demo">Listen first</button></div>
+    <div class="seg" id="hand" role="group" aria-label="Hand"><button data-v="L">Left</button><button data-v="LR">Both hands</button><button data-v="R">Right</button></div>
+    <label class="row">Speed <input id="speed" type="range" min="25" max="150" step="5"><output id="speedOut"></output></label>
+  </div>
+  <label class="row" id="nameRow" hidden>Name <input id="name" type="text" maxlength="80" autocomplete="off"></label>
+  <div id="work" hidden><i></i></div>
+  <div class="acts"><button id="cardAlt" hidden></button><button id="cardGo" class="primary"></button></div>
+</section>
+
+<main id="home">
+  <div class="wrap">
+    <div class="mast">
+      <div><p id="greet"></p><h1>Piano</h1></div>
+      <div class="tools"><button class="icon themes" aria-label="Themes"><svg><use href="#i-theme"/></svg></button><button class="icon settings" aria-label="Settings"><svg><use href="#i-gear"/></svg></button></div>
+    </div>
+    <div class="starts">
+      <button id="import" class="primary big"><svg><use href="#i-plus"/></svg><span><b>Add sheet music</b><small>Photo, PDF, MusicXML or MIDI</small></span></button>
+      <button id="free" class="big"><svg><use href="#i-mic"/></svg><span><b>Free play</b><small>See the name of every note you play</small></span></button>
+    </div>
+    <input id="file" type="file" multiple hidden>
+    <h2 id="mineHead" hidden>Your songs</h2><div class="songs" id="mine"></div>
+    <h2>Songs to learn</h2><div class="songs" id="songs"></div>
+    <h2>Techniques</h2><p class="hint under">Short exercises. Each one teaches one thing you will meet in real songs.</p><div class="songs" id="lessons"></div>
+    <button id="install" hidden>Install the app</button>
+    <p class="hint" id="installHint" hidden>To add the app to your home screen, tap Share in Safari, then Add to Home Screen.</p>
+  </div>
 </main>
-<footer class="songonly">
-  <button id="play" class="primary"></button>
-  <button id="restart">Từ đầu</button>
-  <button id="back" title="Phím ←">Lùi<span class="wide"> 1 nốt</span></button>
-  <button id="skip" title="Phím →">Bỏ qua<span class="wide"> nốt</span></button>
-  <div id="bar" role="slider" tabindex="0" aria-label="Vị trí trong bài" aria-valuemin="0" aria-valuemax="100"><b id="loopMark"></b><i id="fill"></i></div>
-  <button id="loop"></button>
-</footer>
-<dialog id="settings">
-  <h2>Cài đặt</h2>
-  <div id="moved"></div>
-  <label>Nghe đàn qua
-    <select id="input"><option value="mic">Micro</option><option value="midi">Đàn điện cắm cáp (MIDI)</option><option value="none">Không nghe, chỉ bấm phím trên màn hình</option></select></label>
-  <label class="mic">Micro <select id="device"></select></label>
-  <label class="mic">Độ nhạy <input id="sens" type="range" min="0" max="100"></label>
-  <p class="hint mic">Đánh rồi mà app không nhận thì kéo lên. Chưa đánh mà nốt tự chạy thì kéo xuống.</p>
-  <label class="mic">Đàn lên dây theo La = <span><input id="a4" type="number" min="415" max="466" step="1"> Hz</span></label>
-  <label>Tên nốt
-    <select id="names"><option value="vi">Đô Rê Mi</option><option value="en">C D E</option><option value="off">Không hiện</option></select></label>
-  <label class="check"><input id="lenient" type="checkbox"> Hợp âm từ 3 nốt trở lên được thiếu 1 nốt</label>
-  <label class="check"><input id="full" type="checkbox"> Luôn hiện đủ 88 phím</label>
-  <button id="install" hidden>Cài app vào máy</button>
-  <p class="hint" id="installHint" hidden>Muốn có biểu tượng như app: bấm nút Chia sẻ của Safari, rồi chọn Thêm vào MH chính.</p>
-  <form method="dialog"><button class="primary">Xong</button></form>
+
+<dialog id="themes" aria-labelledby="themesTitle">
+  <div class="head"><h2 id="themesTitle">Themes</h2><button class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+  <div class="seg" id="kind" role="group" aria-label="What to change"><button data-v="bg">Background</button><button data-v="skin">Notes</button></div>
+  <label class="check auto"><input type="checkbox" role="switch" id="auto"><span><b>Match the date</b><small id="autoNote"></small></span></label>
+  <div id="groups" role="group" aria-label="Categories"></div>
+  <div id="grid"></div>
+  <div class="foot">
+    <label class="row bgonly">Brightness <input id="dim" type="range" min="20" max="100" step="5"></label>
+    <label class="check bgonly"><input type="checkbox" role="switch" id="moving"> Moving background</label>
+    <label class="check skinonly"><input type="checkbox" role="switch" id="burst"> Effects when a note is hit</label>
+    <button id="random">Surprise me</button>
+  </div>
+</dialog>
+
+<dialog id="about" aria-labelledby="aboutTitle">
+  <div class="head"><h2 id="aboutTitle"></h2><button class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+  <div class="body"><p id="aboutText"></p><dl id="facts"></dl><h3 id="techHead">Techniques in this song</h3><div id="techs"></div></div>
+</dialog>
+
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <div class="head"><h2 id="settingsTitle">Settings</h2><button class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+  <div class="body">
+    <label class="row">Listen through <select id="input"><option value="mic">Microphone</option><option value="midi">Digital piano by cable (MIDI)</option><option value="none">Nothing, I tap the screen</option></select></label>
+    <label class="row mic">Microphone <select id="device"></select></label>
+    <label class="row mic">Sensitivity <input id="sens" type="range" min="0" max="100"></label>
+    <label class="check mic"><input id="only" type="checkbox" role="switch"> Piano only, ignore voices and noise</label>
+    <p class="hint mic">Raise the sensitivity if the app misses notes. Lower it if notes move on their own. The app adjusts itself to a piano that is a little out of tune.</p>
+    <label class="row mic">Piano tuned to A = <span><input id="a4" type="number" inputmode="numeric" min="415" max="466" step="1"> Hz</span></label>
+    <label class="row">Note names <select id="names"><option value="en">C D E</option><option value="vi">Do Re Mi</option><option value="off">Hidden</option></select></label>
+    <label class="row">Sheet music paper <select id="paper"><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    <label class="check"><input id="hints" type="checkbox" role="switch"> Show technique names while playing</label>
+    <label class="check"><input id="lenient" type="checkbox" role="switch"> In chords of 3 or more, one note may be missed</label>
+    <label class="check"><input id="full" type="checkbox" role="switch"> Always show all 88 keys</label>
+  </div>
 </dialog>
 <script type="module" src="js/app.js"></script>
 </body>

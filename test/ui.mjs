@@ -1,55 +1,32 @@
-// Bấm thử các nút trong Chrome ẩn. node ui.mjs <cổng> <thư mục tạm>
-import { spawn } from 'node:child_process';
-import { writeFileSync, mkdirSync } from 'node:fs';
+// Presses every button in a hidden Chrome. node ui.mjs <port> <dir>
 import assert from 'node:assert/strict';
-const [port, dir] = process.argv.slice(2);
-mkdirSync(dir, { recursive: true });
-const chrome = spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}/profile`, '--no-first-run', '--mute-audio', '--window-size=1280,760', 'http://localhost:8765/'], { stdio: 'ignore' });
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-let code = 0;
+import { open, wait } from './chrome.mjs';
+const [port, dir] = process.argv.slice(2), p = await open(+port, dir), { ev } = p;
+const click = (s) => ev(`(()=>{const e=document.querySelector(${JSON.stringify(s)});if(!e)throw Error('no ${s.replace(/'/g, '')}');e.click()})()`), st = () => ev('__piano()'), text = (id) => ev(`document.getElementById('${id}').textContent`);
+const tap = async (m) => { const k = (await st()).keys.find((x) => x[0] === m); for (const type of ['mousePressed', 'mouseReleased']) { await p.send('Input.dispatchMouseEvent', { type, x: k[1], y: k[2], button: 'left', buttons: 1, clickCount: 1 }); await wait(30); } };
+const ok = (s) => console.log('ok', s), song = (n) => ev(`[...document.querySelectorAll('.song .open')].find(b=>b.textContent.includes(${JSON.stringify(n)})).click()`);
 try {
-  let page;
-  for (let i = 0; i < 60 && !page; i++) { await wait(250); try { page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((p) => p.type === 'page' && p.url.includes('8765')); } catch {} }
-  const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r));
-  let id = 0; const w = new Map(), errors = [];
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) { w.get(m.id)(m.result); w.delete(m.id); } else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description); };
-  const send = (method, params = {}) => new Promise((r) => { w.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
-  const ev = async (expression) => { const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception.description); return r.result.value; };
-  const shot = async (n) => writeFileSync(`${dir}/${n}.png`, Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
-  const click = (sel) => ev(`document.querySelector('${sel}').click()`), st = () => ev('__piano()');
-  const mouse = async (x, y) => { for (const type of ['mousePressed', 'mouseReleased']) { await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: 1, clickCount: 1 }); await wait(60); } };
-  await send('Runtime.enable'); for (let i = 0; i < 50 && !(await ev('!!window.__piano')); i++) await wait(100);
-  // không có micro: phải báo, không được hỏng; bấm chuột vẫn luyện được (Twinkle, tay phải)
-  await click('#hand [data-v=R]'); await click('#cardGo'); await wait(1800);
-  console.log(JSON.stringify(await st()), await ev(`document.getElementById('card').hidden+' '+document.readyState+' '+document.visibilityState`));
-  const mic = await ev(`document.getElementById('sourceText').textContent`); console.log('chưa có micro ->', mic); assert.notEqual(mic, 'Micro đang nghe');
-  const rect = await ev(`(()=>{const r=document.getElementById('stage').getBoundingClientRect();return [r.left,r.top,r.width,r.height]})()`);
-  const pos = await ev(`(async()=>{const {SONGS}=await import('./js/songs.js');const n=SONGS[0].notes.map(x=>x.midi);return [Math.min(...n),Math.max(...n)]})()`);
-  console.log('dải nốt', pos.join('-'), 'khung', rect.map(Math.round).join(','));
-  let before = (await st()).stepIdx;
-  // quét qua các phím trắng cho tới khi trúng nốt đang chờ
-  for (let x = rect[0] + 10; x < rect[0] + rect[2] && (await st()).stepIdx === before; x += 22) await mouse(x, rect[1] + rect[3] - 25);
-  assert.equal((await st()).stepIdx, before + 1); console.log('bấm chuột đúng nốt -> qua bước');
-  await click('#skip'); assert.equal((await st()).stepIdx, before + 2); await click('#back'); assert.equal((await st()).stepIdx, before + 1); console.log('bỏ qua / lùi: đạt');
-  // lặp đoạn: từ bước hiện tại tới 3 bước sau
-  await click('#loop'); for (let i = 0; i < 3; i++) await click('#skip'); await click('#loop');
-  const a = before + 1; await click('#skip'); await wait(1500);
-  assert.equal((await st()).stepIdx, a); console.log('lặp đoạn quay về đầu: đạt'); await click('#loop'); assert.equal((await st()).loop, null);
-  // nghe mẫu
-  await click('#mode [data-v=demo]'); await click('#restart'); await click('#cardGo'); const s0 = (await st()).songT; await wait(1500);
-  const s1 = await st(); assert(s1.songT > s0 + 0.8 && s1.playing); await shot('demo'); console.log('nghe mẫu: đạt');
-  // mở file MIDI
-  await ev(`(()=>{const b=[0x4d,0x54,0x68,0x64,0,0,0,6,0,0,0,1,0,96,0x4d,0x54,0x72,0x6b,0,0,0,12,0,0x90,60,80,96,0x80,60,0,0,0xff,0x2f,0];const d=new DataTransfer();d.items.add(new File([new Uint8Array(b)],'bai cua toi.mid'));const f=document.getElementById('file');f.files=d.files;f.onchange({target:f})})()`);
-  await wait(300); assert.equal(await ev(`document.getElementById('cardTitle').textContent`), 'bai cua toi'); console.log('mở file MIDI: đạt');
-  await ev(`(()=>{const d=new DataTransfer();d.items.add(new File(['xin chào đây là chữ thôi'],'x.mid'));const f=document.getElementById('file');f.files=d.files;f.onchange({target:f})})()`);
-  await wait(300); console.log('file hỏng ->', await ev(`document.getElementById('cardText').textContent`));
-  // đánh tự do
-  await click('#mode [data-v=free]'); await click('#cardGo'); await wait(200);
-  for (const f of [0.45, 0.52, 0.6]) await mouse(rect[0] + rect[2] * f, rect[1] + rect[3] - 5); await wait(300); await shot('free');
-  assert(await ev(`document.getElementById('heard').textContent`)); console.log('đánh tự do hiện tên:', await ev(`document.getElementById('heard').textContent`));
-  await click('#mode [data-v=practice]'); await click('#openSettings'); await wait(200); await shot('settings');
-  await ev(`document.getElementById('settings').close()`);
-  await send('Page.reload'); await wait(500); for (let i = 0; i < 50 && !(await ev('!!window.__piano')); i++) await wait(100); assert.equal((await st()).mode, 'practice'); console.log('tải lại trang: đạt');
-  console.log('lỗi JS:', errors.length ? errors : 'không'); if (errors.length) code = 1;
-  await send('Browser.close');
-} catch (e) { console.log('HỎNG:', e.message); code = 1; } finally { chrome.kill(); process.exit(code); }
+  await p.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 760, deviceScaleFactor: 1, mobile: false });
+  await p.go('http://127.0.0.1:8765/'); assert(await p.until('window.__piano')); await ev('localStorage.clear();location.reload()'); await wait(500); await p.until('window.__piano');
+  await song('Twinkle'); await click('#hand [data-v=R]'); await click('#cardGo'); await p.until('__piano().songT>=0', 5000); await wait(150);
+  assert.notEqual(await text('sourceText'), 'Listening'); ok(`without a microphone it says: ${await text('sourceText')}`); if (!(await ev(`document.getElementById('card').hidden`))) { await ev(`document.getElementById('card').hidden=true`); if (!(await st()).playing) await click('#play'); await wait(200); }
+  let s = await st(); await tap(s.waiting[0]); assert.equal((await st()).stepIdx, s.stepIdx + 1); ok('right key moves on');
+  await wait(900); s = await st(); await tap(s.waiting[0] + 1); assert.equal((await st()).stepIdx, s.stepIdx); assert.equal((await st()).wrong, 1); ok('wrong key does not move and is counted');
+  await click('#skip'); assert.equal((await st()).stepIdx, s.stepIdx + 1); await click('#back'); assert.equal((await st()).stepIdx, s.stepIdx); ok('skip and back');
+  await click('#loop'); for (let i = 0; i < 3; i++) await click('#skip'); await click('#loop'); await click('#skip'); assert(await p.until(`__piano().stepIdx===${s.stepIdx}`, 4000)); await click('#loop'); assert.equal((await st()).loop, null); ok('loop');
+  await click('#view'); assert.equal((await st()).view, 'staff'); await wait(700); s = await st(); await tap(s.waiting[0]); assert.equal((await st()).stepIdx, s.stepIdx + 1); ok('sheet view waits and moves on too');
+  await click('#notes'); assert.match(await text('aboutText'), /Mozart/); await click('#about .close'); await click('#goHome'); await p.until(`__piano().screen==='home'`); ok('song notes, back to the shelf');
+  await song('Für Elise'); await click('#cardAlt'); assert.match(await text('techs'), /Broken chords/); await ev(`[...document.querySelectorAll('#techs button')].find(b=>b.textContent.startsWith('Practise')).click()`); s = await st(); assert(s.playing && s.loop); ok(`practise a technique: loop ${s.loop.a.toFixed(1)} to ${s.loop.b.toFixed(1)} s`);
+  await click('#notes'); await ev(`[...document.querySelectorAll('#techs button')].find(b=>b.textContent==='Exercise').click()`); await wait(100); ok(`exercise opens: ${(await st()).title}`); await click('#goHome'); await p.until(`__piano().screen==='home'`);
+  await song('Slides'); s = await st(); assert.equal(s.steps, 4); ok('slides only wait for their first and last note'); await click('#mode [data-v=demo]'); await click('#cardGo'); const t0 = (await st()).songT; await wait(1500); assert((await st()).songT > t0 + 0.8); ok('listen first'); await click('#goHome'); await p.until(`__piano().screen==='home'`);
+  await click('#home .themes'); await wait(300); await ev(`document.querySelector('#grid [data-id=halloween-night]').click()`); await click('#kind [data-v=skin]'); await wait(200); await ev(`document.querySelector('#grid [data-id=lava]')?.click()`); s = await st(); assert.equal(s.theme[0], 'halloween-night'); ok(`theme picked: ${s.theme}`);
+  for (const k of ['bg', 'skin']) { await click(`#kind [data-v=${k}]`); await wait(100); console.log('  ', k, await ev(`document.querySelectorAll('#grid button').length`)); } await click('#auto'); assert((await st()).theme[0] !== 'halloween-night'); await click('#themes .close'); ok('automatic theme comes back');
+  await ev(`(()=>{const b=[0x4d,0x54,0x68,0x64,0,0,0,6,0,0,0,1,0,96,0x4d,0x54,0x72,0x6b,0,0,0,12,0,0x90,60,80,96,0x80,60,0,0,0xff,0x2f,0];const d=new DataTransfer();d.items.add(new File([new Uint8Array(b)],'my_song.mid'));dispatchEvent(new DragEvent('drop',{dataTransfer:d,cancelable:true}))})()`);
+  assert(await p.until(`document.getElementById('cardTitle').textContent==='Your song is ready'`)); await ev(`document.getElementById('name').value='Renamed'`); await click('#cardGo'); await click('#goHome'); await p.until(`__piano().screen==='home'`); assert.match(await text('mine'), /Renamed/); ok('MIDI file dropped in, renamed');
+  await ev(`(()=>{const d=new DataTransfer();d.items.add(new File(['just words'],'x.mid'));dispatchEvent(new DragEvent('drop',{dataTransfer:d,cancelable:true}))})()`); await p.until(`document.getElementById('cardTitle').textContent.includes('did not work')`); ok(`broken file: ${await text('cardText')}`); await click('#cardAlt'); await p.until(`__piano().screen==='home'`);
+  await click('#free'); await click('#cardGo'); await wait(150); await tap(60); await wait(100); assert.match(await text('heard'), /C4/); ok('free play names the note');
+  await ev('location.reload()'); await wait(600); await p.until('window.__piano'); assert.match(await text('mine'), /Renamed/); assert.equal((await st()).screen, 'home'); ok('songs are still there after a reload');
+  await ev(`window.confirm=()=>true;document.querySelector('#mine .icon').click()`); assert.equal(await ev('document.querySelectorAll("#mine .song").length'), 0); ok('delete a song');
+  assert.deepEqual(p.errors, []); console.log('ALL PASS');
+} catch (e) { console.log('FAILED', e.message, p.errors.join('\n')); process.exitCode = 1; await p.shot(`${dir}/fail.png`); }
+await p.close();

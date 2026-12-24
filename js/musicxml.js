@@ -50,6 +50,17 @@ function playOrder(measures) {
   return out;
 }
 
+// Playing marks as letters: s slur starts, e slur ends, . staccato, t trill, m mordent or turn, g slide, a rolled chord
+function marks(el) {
+  let m = ''; for (const n of all(el, 'notations')) for (const x of n.kids || []) {
+    if (x.name === 'slur') m += x.attr.type === 'start' ? 's' : x.attr.type === 'stop' ? 'e' : '';
+    if ((x.name === 'glissando' || x.name === 'slide') && x.attr.type === 'start') m += 'g';
+    if (x.name === 'arpeggiate') m += 'a';
+    if (x.name === 'articulations' && kid(x, 'staccato')) m += '.';
+    if (x.name === 'ornaments') m += kid(x, 'trill-mark') ? 't' : kid(x, 'mordent') || kid(x, 'inverted-mordent') || kid(x, 'turn') ? 'm' : '';
+  }
+  return m;
+}
 export function parseMusicXml(text) {
   const score = parseXml(text).kids.find((k) => k.name === 'score-partwise');
   if (!score) throw new Error(/<score-timewise/.test(text) ? 'This MusicXML uses the rare "timewise" layout. Export it again as partwise.' : 'This is not a MusicXML score.');
@@ -78,7 +89,7 @@ export function parseMusicXml(text) {
           if (pitch && !kid(el, 'cue')) {
             const ties = all(el, 'tie').map((x) => x.attr.type);
             list.push({ midi: STEP[val(pitch, 'step')] + Math.round(+val(pitch, 'alter') || 0) + (+val(pitch, 'octave') + 1) * 12,
-              t: at, d, staff: parts.length > 1 ? pi + 1 : +val(el, 'staff') || 1, stop: ties.includes('stop') });
+              t: at, d, m: marks(el), staff: parts.length > 1 ? pi + 1 : +val(el, 'staff') || 1, stop: ties.includes('stop') });
           }
         }
       }
@@ -95,7 +106,7 @@ export function parseMusicXml(text) {
     for (const e of evs) if (e.midi >= 21 && e.midi <= 108) {
       const t = at(e.t), d = at(e.t + e.d) - t, hand = single ? 'R' : e.staff === 1 ? 'R' : 'L';
       const prev = e.stop && notes.findLast((n) => n.midi === e.midi && n.hand === hand && Math.abs(n.t + n.d - t) < 0.03);
-      if (prev) { prev.d += d; prev.l += e.d; } else notes.push({ midi: e.midi, t, d, hand, q: total + e.t, l: e.d });
+      if (prev) { prev.d += d; prev.l += e.d; } else notes.push({ midi: e.midi, t, d, hand, q: total + e.t, l: e.d, ...(e.m && { m: e.m }) });
     }
     starts.push(total); total += len[mi] || 0; sec = at(len[mi] || 0);
     if (marks.length) bpm = marks.at(-1).tempo;
