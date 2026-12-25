@@ -17,6 +17,7 @@ and waits until you play the right note.
 - **Song notes:** key, time, style, and the techniques in the song with the bars they are in.
 - **Finger numbers:** a suggested finger for every note, or the ones printed in a MusicXML file.
 - **Step by step or in time:** the song waits for you, or keeps going with a metronome and scores your timing.
+- **Hear it:** one button plays the bar you are practising (or your loop), then you go on from the same note.
 - **Path and diary:** 34 songs and exercises from easy to hard, stars, daily minutes and the bars that need work.
 - **Real piano sound:** recordings of a concert grand, tuned key by key the way a piano tuner would.
 - **Loud and soft:** the app plays with a musician's touch and shows it: strong notes are wide and bright, soft ones narrow.

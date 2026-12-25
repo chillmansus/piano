@@ -39,6 +39,8 @@
   <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3.500h8l4 4v13H6zM14 3.500v4h4"/></symbol>
   <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h3.500l1.500-2.500h6L16.500 8H20v11H4z"/><circle cx="12" cy="13" r="3.300"/></symbol>
   <symbol id="i-turn" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.400-5.300M19 4.500v4.200h-4.200"/></symbol>
+  <symbol id="i-ear" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><path d="M7 7h10v10H7z"/></symbol>
   <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19zM13.500 7l3.500 3.500"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.500 5L4.500 9l4 4M4.500 9H14a5 5 0 0 1 0 10H9"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 15V4M7.500 8L12 3.500 16.500 8M5 12v7.500h14V12"/></symbol>
@@ -70,6 +72,7 @@
 </header>
 
 <div id="heard" aria-live="off"></div>
+<button id="hear" hidden aria-label="Hear this bar"><svg><use href="#i-ear"/></svg><span id="hearText">Hear it</span></button>
 <button id="hint" hidden></button>
 <div id="chord" hidden><button id="chordPlay" aria-label="Hear this chord and see it on the keys"><span id="chordTop"></span><b id="chordName"></b><span id="chordNotes"></span><canvas id="chordKeys" aria-hidden="true"></canvas></button><button class="icon" id="chordClose" aria-label="Hide chords"><svg><use href="#i-x"/></svg></button></div>
 

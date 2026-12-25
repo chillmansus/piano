@@ -266,11 +266,13 @@ const bar1 = () => { const b = score().bars; return Math.max(1.2, b[1] - b[0] ||
 const lead = () => (mode === 'time' ? bar1() : LEAD), top0 = () => (loop ? loop.a - (mode === 'time' ? bar1() : 0.8) : -lead()); // where a run starts
 function newJudge(from) { return createJudge(song.notes.filter((n) => cfg.hand.includes(n.hand) && !n.free && n.t >= (loop ? loop.a - 0.02 : from - 0.02) && (!loop || n.t < loop.b)), { lag: cfg.lag[cfg.input] ?? 0, lenient: cfg.lenient, ear: cfg.input === 'mic' }); }
 function loadSong(s) {
+  endPeek();
   song = s; sheet = null; chords = null; spot = pin = null; chordShown = ''; slips = new Set(); if (!s.notes[0].f) addFingers(s); notesOf = null; tip = null; song.len = Math.max(...song.notes.map((n) => n.t + n.d)); loop = null; wrong = 0;
   $('songTitle').textContent = song.title; $('songBy').textContent = song.by || ''; $('fix').hidden = !song.mine;
   flow = addTouch(s.notes, score().bars, sheet.per); buildSteps(); seek(-LEAD); showLoop();
 }
 function seek(t) {
+  endPeek();
   songT = Math.max(-lead(), Math.min(song.len, t)); clickTo = -Infinity; runSpeed = cfg.speed; tags.length = 0; judge = mode === 'time' ? newJudge(songT) : null;
   stepIdx = steps.findIndex((s) => s.t >= songT - 0.01); if (stepIdx < 0) stepIdx = steps.length;
   demoIdx = song.notes.findIndex((n) => n.t >= songT - 0.01); if (demoIdx < 0) demoIdx = song.notes.length;
@@ -279,15 +281,33 @@ function seek(t) {
   if (songT < 0.01) { wrong = 0; whole = true; } else whole = false;
 }
 
+// ---------- Hearing one bar in the middle of practice ----------
+let peek = null; // where the player was, while the app plays the bar
+const canHear = () => screen === 'player' && !!song && (!!peek || ((mode === 'practice' || mode === 'time') && !reading && ($('card').hidden || (!low.matches && !$('options').hidden))));
+function hearBar() {
+  if (peek) return endPeek(); if (!canHear()) return;
+  const b = score().bars, i = barAt(mode === 'practice' && steps[stepIdx] ? steps[stepIdx].t : Math.max(0, songT)), whole = loop && loop.b < song.len + 1, from = whole ? loop.a : b[i], to = whole ? loop.b : Math.min(b[i + 1] ?? Infinity, song.len + 0.1);
+  peek = { mode, songT, stepIdx, demoIdx, judge, playing, card: !$('card').hidden, to }; audio(); hush(); hideCard(); stayAwake();
+  mode = 'demo'; judge = null; tags.length = 0; clickTo = -Infinity; songT = from - 0.15; demoIdx = song.notes.findIndex((n) => n.t >= from - 0.02); if (demoIdx < 0) demoIdx = song.notes.length; playing = true; showHear();
+}
+function endPeek() { // back to the very same spot, with the notes already played still counted
+  const p = peek; if (!p) return; peek = null; hush(); ({ mode, songT, stepIdx, demoIdx, judge, playing } = p); clickTo = -Infinity; lastNote = performance.now(); muteMicUntil = lastNote + 500; // until the room is quiet again
+  if (p.card) $('card').hidden = false; if (playing) countIn(); showHear();
+}
+function countIn() { // carry on in time after a pause: one bar to get ready
+  if (mode !== 'time') return; const next = judge.list.find((x) => !x.state), b = score().bars; if (next && next.n.t - songT < bar1() * 0.9) { const i = barAt(next.n.t); songT = i ? b[i - 1] : b[0] - bar1(); }
+}
+function showHear() { const many = loop && loop.b < song.len + 1; $('hearText').textContent = peek ? 'Stop' : 'Hear it'; $('hear').querySelector('use').setAttribute('href', peek ? '#i-stop' : '#i-ear'); $('hear').setAttribute('aria-label', peek ? 'Stop and go back to playing' : many ? 'Hear the loop' : 'Hear this bar'); $('hear').title = $('hear').getAttribute('aria-label'); }
+$('hear').onclick = hearBar;
+$('top').addEventListener('click', endPeek, true); // any other button first brings the player back
+
 function setPlaying(on) {
-  playing = on; touched = performance.now();
+  endPeek(); playing = on; touched = performance.now();
   if (on) {
     audio(); hideCard(); stayAwake();
     if (mode !== 'demo' && !stream) startInput();
     if (ended || songT >= song.len) seek(top0()); clickTo = -Infinity; lastNote = performance.now();
-    if (mode === 'time') { // carry on after a pause: one bar to get ready
-      const next = judge.list.find((x) => !x.state), b = score().bars; if (next && next.n.t - songT < bar1() * 0.9) { const i = barAt(next.n.t); songT = i ? b[i - 1] : b[0] - bar1(); }
-    }
+    countIn();
   } else { if (ac) hush(); keepTime(true); }
   $('play').setAttribute('aria-label', on ? 'Pause' : 'Play'); $('play').querySelector('use').setAttribute('href', on ? '#i-pause' : '#i-play');
 }
@@ -297,7 +317,7 @@ async function stayAwake() {
   try { awake = await navigator.wakeLock.request('screen'); } catch { /* not supported */ }
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (playing && mode === 'time') setPlaying(false); keepTime(true); return; }
+  if (document.hidden) { endPeek(); if (playing && mode === 'time') setPlaying(false); keepTime(true); return; }
   if (cfg.auto) applyTheme();
   if (ac && ac.state !== 'running') ac.resume().catch(() => {});
   if (playing || stream) stayAwake();
@@ -359,10 +379,11 @@ function tick(dt, real) {
   }
   if (mode === 'demo') {
     songT += dt * v;
-    while (demoIdx < song.notes.length && song.notes[demoIdx].t <= songT) {
+    while (demoIdx < song.notes.length && song.notes[demoIdx].t <= songT && !(peek && song.notes[demoIdx].t >= peek.to - 0.02)) {
       const n = song.notes[demoIdx++];
-      if (cfg.hand.includes(n.hand)) { tone(n.midi, n.d / v, 0.16, cfg.touch ? n.p : EVEN); flash(n.midi, C[n.hand]); burstNote(n); }
+      if (cfg.hand.includes(n.hand)) { tone(n.midi, (peek ? Math.min(n.d, peek.to - n.t) : n.d) / v, 0.16, cfg.touch ? n.p : EVEN); flash(n.midi, C[n.hand]); burstNote(n); }
     }
+    if (peek) { if (songT >= peek.to) endPeek(); return; }
     if (loop && songT >= loop.b) return loopStart();
     if (songT >= song.len + 0.3) finish();
     return;
@@ -523,6 +544,7 @@ function frame(now) {
   tick(dt, Math.min(1, real)); // in time, a slow picture must not slow the song down
   draw(performance.now(), dt);
   if (screen !== 'home') {
+    if ($('hear').hidden === canHear()) { $('hear').hidden = !$('hear').hidden; showHear(); }
     $('meter').style.transform = `scaleX(${Math.min(1, Math.sqrt(level) * 2.2)})`;
     document.body.classList.toggle('staff', cfg.view === 'staff' && mode !== 'free');
     document.body.classList.toggle('quiet', low.matches && playing && now - touched > 2500);
@@ -548,6 +570,7 @@ function openSong(s, how = {}) {
 }
 
 function setMode(m) {
+  endPeek();
   mode = m; if (m !== 'free') { cfg.mode = m; save(); press('mode', m); }
   all('.songonly').forEach((e) => (e.hidden = m === 'free')); $('back').hidden = $('skip').hidden = m !== 'practice'; $('fix').hidden = m === 'free' || !song?.mine;
   if (m === 'free') { $('songTitle').textContent = 'Free play'; $('songBy').textContent = ''; }
@@ -644,7 +667,7 @@ $('notes').onclick = openNotes; $('hint').onclick = openNotes;
 // ---------- The chord under the music ----------
 const chordList = () => (chords ??= findChords(song.notes, score().bars, sheet.per, sheet.key)), langOf = () => (cfg.names === 'vi' ? 'vi' : 'en');
 const chordAt = (t) => { const l = chordList(); return l.find((c) => t < c.t1 - 0.01) || l.at(-1); };
-const dockW = () => (cfg.chord && low.matches && cfg.view === 'staff' ? 148 + inset.r : 0); // on a phone held sideways the sheet makes room
+const dockW = () => (!low.matches || cfg.view !== 'staff' ? 0 : cfg.chord ? 148 + inset.r : canHear() ? 62 + inset.r : 0); // on a phone held sideways the sheet makes room
 function showChord() {
   const on = cfg.chord && screen === 'player' && mode !== 'free' && $('card').hidden; if (spot && Math.abs(songT - spot.at) > 0.06) spot = null; // the song moved on: follow it
   const c = on ? spot?.c || chordAt(Math.max(0, mode === 'practice' && steps[stepIdx] && playing ? Math.max(songT, steps[stepIdx].t - 0.02) : songT)) : null, id = c ? `${c.t0}${cfg.names}${low.matches}${C.R}` : ''; boxed = c; if (pin && pin.c !== c) pin = null; if (id === chordShown) return; chordShown = id; $('chord').hidden = !c; document.body.classList.toggle('chording', !!c); if (!c) return;
@@ -779,7 +802,7 @@ $('loop').onclick = () => {
 const seekTo = (e) => { const r = $('bar').getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * song.len); };
 $('bar').onpointerdown = (e) => { $('bar').setPointerCapture(e.pointerId); seekTo(e); };
 $('bar').onpointermove = (e) => { if (e.buttons) seekTo(e); };
-addEventListener('pointerdown', () => { touched = performance.now(); }, true);
+addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#hear')) touched = performance.now(); }, true);
 
 const keyAt = (e) => {
   const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; if (y < lineY) return null; let hit = null;
@@ -799,7 +822,7 @@ addEventListener('keydown', (e) => {
   const el = e.target; touched = performance.now(); if (el.matches?.('input,select')) return;
   if (e.code === 'Space' && el.tagName !== 'BUTTON') { e.preventDefault(); if (!reading) setPlaying(!playing); }
   if (el.id === 'bar' && e.code.startsWith('Arrow')) { e.preventDefault(); return seek(songT + (e.code === 'ArrowRight' || e.code === 'ArrowUp' ? 2 : -2)); }
-  if (e.code === 'ArrowRight') skip(); if (e.code === 'ArrowLeft') back();
+  if (e.code === 'KeyH' && !e.repeat) hearBar(); if (e.code === 'ArrowRight') skip(); if (e.code === 'ArrowLeft') back();
 });
 
 // ---------- Theme picker ----------
@@ -916,5 +939,5 @@ if (window.top === window) {
 }
 
 // For the tests
-window.__piano = () => ({ screen, editor: editor.state(), out: outFile && [outFile.name, outFile.size], chord: $('chord').hidden ? null : [$('chordTop').textContent, $('chordName').textContent, $('chordNotes').textContent], pin: pin && [...pin.keys].map(([m, n]) => [m, n.hand, n.f]), tray: tray.map((p) => p.file.name), box: cfg.view === 'staff' && inkBox && isFinite(inkBox[0]) ? { ink: inkBox.map((y) => y + staffTop), top: staffTop, line: lineY, cut: low.matches && !document.body.classList.contains('quiet') && staffTop < headH - 1 } : null, songNow: songT + ((performance.now() - last) / 1000) * (cfg.speed / 100), judge: judge && { lag: judge.lag, states: judge.list.map((x) => x.state), devs: judge.devs.map(Math.round), result: { ...judge.result(), bad: judge.result().bad.size } }, count: countText(), diary: diary.log, fingers: song.notes.map((n) => n.f), stepIdx, steps: steps.length, songT, playing, wrong, ended, listening: !!stream, inputError, mode, view: cfg.view, active: micActive, loop, wrongLog, theme: [theme.bg.id, theme.skin.id], gl: gfx.ok, shaderErrors: gfx.errors, title: song.title, notes: song.notes.length, waiting: [...(steps[stepIdx]?.notes || [])], keys: [...keys].map(([m, k]) => [m, k.x + k.w / 2, lineY + (k.black ? keyH * 0.3 : keyH * 0.8)]),
+window.__piano = () => ({ screen, peek: peek && { to: peek.to, from: peek.songT }, hits: [...hits], editor: editor.state(), out: outFile && [outFile.name, outFile.size], chord: $('chord').hidden ? null : [$('chordTop').textContent, $('chordName').textContent, $('chordNotes').textContent], pin: pin && [...pin.keys].map(([m, n]) => [m, n.hand, n.f]), tray: tray.map((p) => p.file.name), box: cfg.view === 'staff' && inkBox && isFinite(inkBox[0]) ? { ink: inkBox.map((y) => y + staffTop), top: staffTop, line: lineY, cut: low.matches && !document.body.classList.contains('quiet') && staffTop < headH - 1 } : null, songNow: songT + ((performance.now() - last) / 1000) * (cfg.speed / 100), judge: judge && { lag: judge.lag, states: judge.list.map((x) => x.state), devs: judge.devs.map(Math.round), result: { ...judge.result(), bad: judge.result().bad.size } }, count: countText(), diary: diary.log, fingers: song.notes.map((n) => n.f), stepIdx, steps: steps.length, songT, playing, wrong, ended, listening: !!stream, inputError, mode, view: cfg.view, active: micActive, loop, wrongLog, theme: [theme.bg.id, theme.skin.id], gl: gfx.ok, shaderErrors: gfx.errors, title: song.title, notes: song.notes.length, waiting: [...(steps[stepIdx]?.notes || [])], keys: [...keys].map(([m, k]) => [m, k.x + k.w / 2, lineY + (k.black ? keyH * 0.3 : keyH * 0.8)]),
   gaps: (() => { const s = [...gaps].sort((a, b) => a - b); return { mid: s[s.length >> 1], p95: s[Math.floor(s.length * 0.95)], max: s.at(-1) }; })() });
