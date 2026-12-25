@@ -1,4 +1,5 @@
 // Reads a .mid file into { notes: [{ midi, t, d, hand, q, l }], bars, key }. t and d are seconds, q and l quarter notes.
+import { fromVelocity } from './touch.js';
 export function parseMidi(buffer) {
   const v = new DataView(buffer);
   const tag = (o) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
@@ -16,7 +17,7 @@ export function parseMidi(buffer) {
     const open = new Map(), notes = [];
     const close = (key) => {
       const q = open.get(key);
-      if (q?.length) { const s = q.shift(); notes.push({ midi: key & 127, on: s, off: tick }); }
+      if (q?.length) { const s = q.shift(); notes.push({ midi: key & 127, on: s.tick, v: s.vel, off: tick }); }
     };
     while (o < end) {
       tick += vlq();
@@ -34,7 +35,7 @@ export function parseMidi(buffer) {
         const d2 = kind === 12 || kind === 13 ? 0 : v.getUint8(o++);
         if (ch === 9) continue; // drums
         const key = (ch << 7) | d1;
-        if (kind === 9 && d2 > 0) { if (!open.has(key)) open.set(key, []); open.get(key).push(tick); }
+        if (kind === 9 && d2 > 0) { if (!open.has(key)) open.set(key, []); open.get(key).push({ tick, vel: d2 }); }
         else if (kind === 8 || kind === 9) close(key);
       }
     }
@@ -59,7 +60,7 @@ export function parseMidi(buffer) {
   // Two tracks: the higher one is the right hand. Otherwise split at middle C.
   const two = tracks.length === 2, rightTrack = two && mean(tracks[0]) >= mean(tracks[1]) ? 0 : 1;
   const notes = tracks.flatMap((tr, i) => tr.map((n) => ({
-    midi: n.midi, t: toSec(n.on), d: Math.max(0.05, toSec(n.off) - toSec(n.on)), q: n.on / div, l: Math.max(0.1, (n.off - n.on) / div),
+    midi: n.midi, t: toSec(n.on), d: Math.max(0.05, toSec(n.off) - toSec(n.on)), q: n.on / div, l: Math.max(0.1, (n.off - n.on) / div), v: n.v,
     hand: (two ? i === rightTrack : n.midi >= 60) ? 'R' : 'L',
   }))).filter((n) => n.midi >= 21 && n.midi <= 108);
   if (!notes.length) throw new Error('This MIDI file has no notes a piano can play.');
@@ -69,5 +70,5 @@ export function parseMidi(buffer) {
   const bars = []; meters.sort((a, b) => a.tick - b.tick);
   for (let q = 0, i = -1; q < end && bars.length < 5000;) { while (meters[i + 1] && meters[i + 1].tick / div <= q + 0.01) i++; bars.push(q); q += meters[i]?.bar || 4; }
   while (bars.length > 1 && bars[1] <= first + 0.01) bars.shift();
-  return { notes: notes.sort((a, b) => a.t - b.t || a.midi - b.midi), bars, key };
+  return { notes: fromVelocity(notes).sort((a, b) => a.t - b.t || a.midi - b.midi), bars, key };
 }

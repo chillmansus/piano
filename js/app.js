@@ -17,6 +17,8 @@ import { createDiary } from './diary.js';
 import { createEditor } from './editor.js';
 import { putSheet, getSheet, dropSheet, sheetIds, holdOn } from './store.js';
 import { write as writeBackup, read as readBackup, looksRight, compare, mergeDiary, settingsOut, settingsIn, fileName } from './backup.js';
+import { loadPiano, strike, master } from './piano.js';
+import { addTouch, PLAIN as EVEN } from './touch.js';
 
 const $ = (id) => document.getElementById(id), all = (q) => document.querySelectorAll(q);
 const phone = matchMedia('(max-width:700px),(max-height:480px)'), low = matchMedia('(max-height:480px)');
@@ -24,7 +26,7 @@ const GOOD = '#7fe3a2', NEARLY = '#ffd27a', BAD = '#ff7a6b', WHITE = '#f6f4ee', 
 
 // ---------- Settings, kept between visits ----------
 const cfg = { v: 2, input: 'mic', device: '', sens: 50, a4: 440, names: 'en', lenient: true, full: false, speed: 80, hand: 'LR', mode: 'practice', view: 'fall', paper: 'light',
-  only: true, hints: true, tuned: 0, auto: true, bg: 'silent-night', skin: 'glass', dim: 85, moving: !matchMedia('(prefers-reduced-motion:reduce)').matches, burst: true, best: {}, fingers: true, click: true, chord: false, lag: { mic: 90, midi: 10, none: 0 }, shelf: 'path', paint: { ...PLAIN } };
+  only: true, hints: true, tuned: 0, auto: true, bg: 'silent-night', skin: 'glass', dim: 85, moving: !matchMedia('(prefers-reduced-motion:reduce)').matches, burst: true, best: {}, fingers: true, touch: true, click: true, chord: false, lag: { mic: 90, midi: 10, none: 0 }, shelf: 'path', paint: { ...PLAIN } };
 try {
   const old = JSON.parse(localStorage.getItem('piano') || '{}');
   if (!old.v) { delete old.names; delete old.song; if (old.mode === 'free') delete old.mode; } // saved by the first version
@@ -63,6 +65,7 @@ setInterval(() => cfg.auto && applyTheme(), 60000);
 // ---------- State ----------
 let screen = 'home', mode = cfg.mode, song, sheet, steps = [], stepIdx = 0, hits = new Set(), songT = 0, playing = false, catchTo = -1;
 let wrong = 0, whole = true, prevStep = { missing: new Set(), at: 0 }, demoIdx = 0, loop = null, ended = false, onGo = null, onAlt = null;
+let flow = null; // how loud the song is over time
 let notesOf = null, tip = null; // what the song teaches, and the technique under the fingers now
 let mine = []; // songs the person added
 const flashes = new Map(); // key -> { color, until }
@@ -73,7 +76,7 @@ const wrongLog = [];
 const LEAD = 1.5;
 let judge = null, runSpeed = 100, clickTo = -Infinity, counting = false, said = null; // playing in time
 let hitAt = 0, byEar = false, slips = new Set(), lastNote = 0, unsaved = 0; // for the diary
-let chords = null, spot = null, tapAt = null, pxps = 0, linePx = 0, chordShown = ''; // the chord box
+let chords = null, spot = null, tapAt = null, pxps = 0, linePx = 0, chordShown = '', boxed = null, pin = null; // the chord box, and the chord held on the keys
 const tags = []; // short words next to a key, such as Late
 let diary; { let old = {}; try { old = JSON.parse(localStorage.getItem('piano-diary') || '{}'); } catch { /* start a new one */ } diary = createDiary(old, (log) => { try { localStorage.setItem('piano-diary', JSON.stringify(log)); } catch { /* private browsing */ } }); }
 
@@ -85,33 +88,16 @@ const audio = () => {
 };
 // iPhone: play through the main speaker even when the ring switch is off
 function route() { try { if (navigator.audioSession) navigator.audioSession.type = stream || micPending ? 'play-and-record' : 'playback'; } catch { /* older iOS */ } }
-const voices = new Set();
-function tone(midi, dur = 0.8, vol = 0.22) {
-  const a = audio(), t = a.currentTime, f = 440 * 2 ** ((midi - 69) / 12), end = t + dur + 0.35;
-  const g = a.createGain(), lp = a.createBiquadFilter();
-  lp.type = 'lowpass';
-  lp.frequency.setValueAtTime(Math.min(9000, f * 8 + 900), t);
-  lp.frequency.exponentialRampToValueAtTime(Math.min(4000, f * 3 + 300), t + 0.7);
-  g.gain.setValueAtTime(0, t);
-  g.gain.linearRampToValueAtTime(vol, t + 0.004);
-  g.gain.setTargetAtTime(vol * 0.25, t + 0.01, 0.5);
-  g.gain.setTargetAtTime(0, t + dur, 0.07);
-  lp.connect(g).connect(a.destination);
-  const oscs = [[1, 0.7], [2, 0.32], [3, 0.16], [4, 0.09], [5, 0.05], [6, 0.03]].filter(([h]) => f * h < 10000).map(([h, amp]) => {
-    const o = a.createOscillator(), og = a.createGain();
-    o.frequency.value = f * h * Math.sqrt(1 + 0.0003 * h * h);
-    og.gain.value = amp;
-    o.connect(og).connect(lp); o.start(t); o.stop(end);
-    return o;
-  });
-  const v = { g, oscs };
-  voices.add(v);
-  oscs[0].onended = () => { voices.delete(v); g.disconnect(); };
+const voices = new Set(); let out;
+function tone(midi, dur = 0.8, vol = 0.22, force = EVEN) {
+  const a = audio(), v = strike(a, out ||= master(a), midi, dur, vol, force);
+  voices.add(v); v.done = () => voices.delete(v);
 }
 function tock(at, strong) { // metronome: too short and too high to be taken for a piano
   const o = ac.createOscillator(), g = ac.createGain(), t = Math.max(ac.currentTime, at); o.type = 'triangle'; o.frequency.value = strong ? 3100 : 2300;
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(strong ? 0.4 : 0.22, t + 0.001); g.gain.exponentialRampToValueAtTime(0.001, t + 0.03); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + 0.04); o.onended = () => g.disconnect();
 }
+loadPiano(); addEventListener('online', loadPiano);
 function hush() {
   for (const v of voices) { v.g.gain.cancelScheduledValues(0); v.g.gain.setTargetAtTime(0, ac.currentTime, 0.03); }
 }
@@ -280,9 +266,9 @@ const bar1 = () => { const b = score().bars; return Math.max(1.2, b[1] - b[0] ||
 const lead = () => (mode === 'time' ? bar1() : LEAD), top0 = () => (loop ? loop.a - (mode === 'time' ? bar1() : 0.8) : -lead()); // where a run starts
 function newJudge(from) { return createJudge(song.notes.filter((n) => cfg.hand.includes(n.hand) && !n.free && n.t >= (loop ? loop.a - 0.02 : from - 0.02) && (!loop || n.t < loop.b)), { lag: cfg.lag[cfg.input] ?? 0, lenient: cfg.lenient, ear: cfg.input === 'mic' }); }
 function loadSong(s) {
-  song = s; sheet = null; chords = null; spot = null; chordShown = ''; slips = new Set(); if (!s.notes[0].f) addFingers(s); notesOf = null; tip = null; song.len = Math.max(...song.notes.map((n) => n.t + n.d)); loop = null; wrong = 0;
+  song = s; sheet = null; chords = null; spot = pin = null; chordShown = ''; slips = new Set(); if (!s.notes[0].f) addFingers(s); notesOf = null; tip = null; song.len = Math.max(...song.notes.map((n) => n.t + n.d)); loop = null; wrong = 0;
   $('songTitle').textContent = song.title; $('songBy').textContent = song.by || ''; $('fix').hidden = !song.mine;
-  buildSteps(); seek(-LEAD); showLoop();
+  flow = addTouch(s.notes, score().bars, sheet.per); buildSteps(); seek(-LEAD); showLoop();
 }
 function seek(t) {
   songT = Math.max(-lead(), Math.min(song.len, t)); clickTo = -Infinity; runSpeed = cfg.speed; tags.length = 0; judge = mode === 'time' ? newJudge(songT) : null;
@@ -375,7 +361,7 @@ function tick(dt, real) {
     songT += dt * v;
     while (demoIdx < song.notes.length && song.notes[demoIdx].t <= songT) {
       const n = song.notes[demoIdx++];
-      if (cfg.hand.includes(n.hand)) { tone(n.midi, n.d / v, 0.16); flash(n.midi, C[n.hand]); burstNote(n); }
+      if (cfg.hand.includes(n.hand)) { tone(n.midi, n.d / v, 0.16, cfg.touch ? n.p : EVEN); flash(n.midi, C[n.hand]); burstNote(n); }
     }
     if (loop && songT >= loop.b) return loopStart();
     if (songT >= song.len + 0.3) finish();
@@ -450,11 +436,12 @@ function drawFalling(t, wait, atLine, out, labels) {
   let i = 0, j = song.notes.length; while (i < j) { const m = (i + j) >> 1; if (song.notes[m].t < t - 12) i = m + 1; else j = m; } // skip what is long gone
   for (; i < song.notes.length; i++) {
     const n = song.notes[i], bot = lineY - (n.t - t) * pps; if (bot < -30) break;
-    const h = Math.max(16, n.d * pps - 3), k = keys.get(n.midi); if (bot - h > lineY + 4 || !k) continue;
+    const h = Math.max(16, n.d * pps - 3), k = keys.get(n.midi); if (bot - h > lineY + 4 || !k) continue; const cx = k.x + k.w / 2;
     const own = previewing() || cfg.hand.includes(n.hand), now = atLine && own && Math.abs(n.t - wait.t) < 0.04, hit = now && hits.has(n.midi);
     const x = judge && !previewing() ? judge.of.get(n) : null, past = x ? !!x.state && x.state !== 'missed' : own && (previewing() || mode === 'demo' ? n.t <= t : wait ? n.t < wait.t - 0.04 : n.t <= t);
-    out.push({ x: k.x + 1.5, y: bot - h, w: k.w - 3, h, seed: seedOf(n), left: n.hand === 'L', state: hit || past ? 2 : now ? 1 : 0, shade: k.black ? 0.82 : 1, alpha: own ? (x?.state === 'missed' ? 0.4 : 1) : 0.28 });
-    if (!own || past) continue; const y = Math.min(bot, lineY), cx = k.x + k.w / 2, r = Math.max(7, Math.min(10, k.w * 0.48)), num = cfg.fingers && n.f, both = num && nameOf(n.midi) && h >= 46;
+    const s = cfg.touch ? Math.max(0, Math.min(1, (n.p - 0.36) / 0.42)) : 1, w = (k.w - 3) * (0.68 + 0.32 * s); // strong notes are wide and bright
+    out.push({ x: cx - w / 2, y: bot - h, w, h, seed: seedOf(n), left: n.hand === 'L', state: hit || past ? 2 : now ? 1 : 0, shade: (k.black ? 0.82 : 1) * (0.8 + 0.2 * s), alpha: own ? (x?.state === 'missed' ? 0.4 : 1) : 0.28 });
+    if (!own || past) continue; const y = Math.min(bot, lineY), r = Math.max(7, Math.min(10, k.w * 0.48)), num = cfg.fingers && n.f, both = num && nameOf(n.midi) && h >= 46;
     if (num) labels.push([n.f, cx, both ? y - 25 - r * 0.6 : y - Math.min(h / 2, r + 5), r, true]); if (!num || both) labels.push([nameOf(n.midi), cx, y - 7, k.w + (k.black ? 6 : -2)]);
   }
 }
@@ -470,8 +457,10 @@ function drawFree(now, out, labels) {
   }
   rising = rising.filter((n) => !n.off || now - n.off < 12000);
 }
+const pale = (hex) => `rgb(${rgb(hex).map((v) => Math.round(v + (255 - v) * 0.38))})`; // a chord on show is lighter than the note to play now
 function drawKeys(now, wait, atLine) {
   const lit = new Map(), nums = new Map();
+  if (pin) for (const [m, n] of pin.keys) { lit.set(m, pale(C[n.hand])); nums.set(m, n.f); }
   for (const m of micActive) lit.set(m, '#cdd3dc'); for (const m of down) lit.set(m, '#cdd3dc');
   if (atLine) for (const n of song.notes) { if (n.t > wait.t + 0.04) break; if (Math.abs(n.t - wait.t) < 0.04 && cfg.hand.includes(n.hand)) { lit.set(n.midi, hits.has(n.midi) ? GOOD : C[n.hand]); nums.set(n.midi, n.f); } }
   if (judge && playing) for (const x of judge.list) { if (x.n.t > songT + 0.03) break; if (!x.state && x.n.t > songT - 0.4) { lit.set(x.n.midi, C[x.n.hand]); nums.set(x.n.midi, x.n.f); } }
@@ -512,7 +501,7 @@ function draw(now, dt) {
     score(); g.save(); g.beginPath(); g.rect(0, 0, W, lineY); g.clip(); g.translate(inset.l, staffTop);
     const dock = dockW();
     if (dock) { g.save(); g.beginPath(); g.rect(-inset.l, -staffTop, W - dock, H); g.clip(); }
-    ({ spots, ink: inkBox, pps: pxps, px: linePx } = drawStaff(g, sheet, { W: W - inset.l - dock, band: spot && [spot.t0, spot.t1], H: lineY - staffTop, bleed: inset.l, rows: (cfg.names !== 'off') + cfg.fingers, songT, paper: cfg.paper, own, glowR: C.R, state: (n) => (!cfg.hand.includes(n.hand) ? 'off' : judge?.of.has(n) ? ((s) => (s === 'missed' ? 'miss' : s === 'unsure' ? 'past' : s ? 'hit' : Math.abs(n.t - songT) < 0.12 ? 'next' : ''))(judge.of.get(n).state) : wait ? (n.t < wait.t - 0.04 ? 'past' : Math.abs(n.t - wait.t) < 0.04 ? (hits.has(n.midi) ? 'hit' : 'next') : '') : mode === 'demo' ? (n.t + n.d <= songT ? 'past' : n.t <= songT ? 'next' : '') : 'past'),
+    ({ spots, ink: inkBox, pps: pxps, px: linePx } = drawStaff(g, sheet, { W: W - inset.l - dock, band: spot && [spot.t0, spot.t1], H: lineY - staffTop, bleed: inset.l, rows: (cfg.names !== 'off') + cfg.fingers, songT, paper: cfg.paper, own, flow: cfg.touch ? flow : null, glowR: C.R, state: (n) => (!cfg.hand.includes(n.hand) ? 'off' : judge?.of.has(n) ? ((s) => (s === 'missed' ? 'miss' : s === 'unsure' ? 'past' : s ? 'hit' : Math.abs(n.t - songT) < 0.12 ? 'next' : ''))(judge.of.get(n).state) : wait ? (n.t < wait.t - 0.04 ? 'past' : Math.abs(n.t - wait.t) < 0.04 ? (hits.has(n.midi) ? 'hit' : 'next') : '') : mode === 'demo' ? (n.t + n.d <= songT ? 'past' : n.t <= songT ? 'next' : '') : 'past'),
       finger: (heads) => (cfg.fingers ? heads.filter((h) => !h.tiedFrom && h.n.f).map((h) => h.n.f).join(' ') : ''), name: (heads) => (cfg.names === 'off' ? '' : heads.map((h) => nameOf(h.n.midi)).join(' ')) }));
     if (dock) g.restore();
     g.restore();
@@ -576,8 +565,8 @@ $('view').onclick = () => { cfg.view = cfg.view === 'staff' ? 'fall' : 'staff'; 
 
 // ---------- Song shelf ----------
 const LEVELS = ['', 'Easy', 'Medium', 'Harder'];
-function pack(s) { const r = (v) => Math.round(v * 1000) / 1000; return { id: s.id, title: s.title, by: s.by, from: s.from, key: s.key, spq: s.spq, bar: s.bar, bars: s.bars?.map(r), boxes: s.boxes, check: s.check?.length ? s.check : undefined, end: s.end, edited: s.edited, n: s.notes.map((n) => [n.midi, r(n.t), r(n.d), n.hand === 'L' ? 1 : 0, r(n.q ?? 0), r(n.l ?? 0), ...(n.m || n.fp || n.at ? [n.m || ''] : []), ...(n.fp || n.at ? [n.fp || 0] : []), ...(n.at ? [n.at] : [])]) }; }
-const unpack = (s) => ({ ...s, n: undefined, mine: true, notes: s.n.map(([midi, t, d, h, q, l, m, fp, at]) => ({ midi, t, d, hand: h ? 'L' : 'R', ...(l ? { q, l } : {}), ...(m ? { m } : {}), ...(fp ? { fp } : {}), ...(at ? { at } : {}) })) });
+function pack(s) { const r = (v) => Math.round(v * 1000) / 1000; return { id: s.id, title: s.title, by: s.by, from: s.from, key: s.key, spq: s.spq, bar: s.bar, bars: s.bars?.map(r), signs: s.signs, boxes: s.boxes, check: s.check?.length ? s.check : undefined, end: s.end, edited: s.edited, n: s.notes.map((n) => [n.midi, r(n.t), r(n.d), n.hand === 'L' ? 1 : 0, r(n.q ?? 0), r(n.l ?? 0), ...(n.m || n.fp || n.v || n.at ? [n.m || ''] : []), ...(n.fp || n.v || n.at ? [n.fp || 0] : []), ...(n.v || n.at ? [n.v || 0] : []), ...(n.at ? [n.at] : [])]) }; }
+const unpack = (s) => ({ ...s, n: undefined, mine: true, notes: s.n.map(([midi, t, d, h, q, l, m, fp, v, at]) => ({ midi, t, d, hand: h ? 'L' : 'R', ...(l ? { q, l } : {}), ...(m ? { m } : {}), ...(fp ? { fp } : {}), ...(v ? { v } : {}), ...(at ? { at } : {}) })) });
 try { mine = JSON.parse(localStorage.getItem('piano-songs') || '[]').map(unpack); } catch { mine = []; }
 function keep() { try { localStorage.setItem('piano-songs', JSON.stringify(mine.map(pack))); return true; } catch { return false; } }
 function sketch(c, s) { // tiny picture of the tune
@@ -658,7 +647,7 @@ const chordAt = (t) => { const l = chordList(); return l.find((c) => t < c.t1 - 
 const dockW = () => (cfg.chord && low.matches && cfg.view === 'staff' ? 148 + inset.r : 0); // on a phone held sideways the sheet makes room
 function showChord() {
   const on = cfg.chord && screen === 'player' && mode !== 'free' && $('card').hidden; if (spot && Math.abs(songT - spot.at) > 0.06) spot = null; // the song moved on: follow it
-  const c = on ? spot?.c || chordAt(Math.max(0, mode === 'practice' && steps[stepIdx] && playing ? Math.max(songT, steps[stepIdx].t - 0.02) : songT)) : null, id = c ? `${c.t0}${cfg.names}${low.matches}${C.R}` : ''; if (id === chordShown) return; chordShown = id; $('chord').hidden = !c; document.body.classList.toggle('chording', !!c); if (!c) return;
+  const c = on ? spot?.c || chordAt(Math.max(0, mode === 'practice' && steps[stepIdx] && playing ? Math.max(songT, steps[stepIdx].t - 0.02) : songT)) : null, id = c ? `${c.t0}${cfg.names}${low.matches}${C.R}` : ''; boxed = c; if (pin && pin.c !== c) pin = null; if (id === chordShown) return; chordShown = id; $('chord').hidden = !c; document.body.classList.toggle('chording', !!c); if (!c) return;
   const lang = langOf(); $('chordTop').textContent = c.empty ? `Bar ${c.bar + 1}` : `Bar ${c.bar + 1}, ${c.sure ? 'chord' : 'fits with'}`; $('chordName').textContent = c.empty ? 'Rest' : symbol(c, lang); $('chordNotes').textContent = c.empty ? '' : c.names.map((n) => write(n, lang)).join('  '); $('chordPlay').title = c.empty ? '' : chordWords(c, lang); chordKeys(c);
 }
 function chordKeys(c) { // a small keyboard with the chord on it, right-hand fingers
@@ -669,10 +658,19 @@ function chordKeys(c) { // a small keyboard with the chord on it, right-hand fin
 }
 function tapMusic(x, y) { // which part of the music was touched
   const t = cfg.view === 'staff' ? songT + (x - inset.l - linePx) / pxps : songT + (lineY - y) / pxps; if (!pxps || t < -0.4 || t > song.len + 0.5) return;
-  const c = chordAt(Math.max(0, t + (cfg.view === 'staff' ? 0.06 : 0))); spot = { c, t0: c.t0, t1: c.t1, at: songT }; chordShown = ''; if (!cfg.chord) { cfg.chord = true; save(); }
+  const c = chordAt(Math.max(0, t + (cfg.view === 'staff' ? 0.06 : 0))); spot = { c, t0: c.t0, t1: c.t1, at: songT }; if (pin) pin = c.empty ? null : { c, keys: chordKeysUsed(c) }; chordShown = ''; if (!cfg.chord) { cfg.chord = true; save(); }
 }
-$('chordClose').onclick = () => { cfg.chord = false; spot = null; save(); };
-$('chordPlay').onclick = () => { const c = spot?.c || chordAt(Math.max(0, songT)); if (c.empty) return; muteMicUntil = performance.now() + 1700; c.midis.forEach((m) => { tone(m + 12, 1.1, 0.13); }); };
+$('chordClose').onclick = () => { cfg.chord = false; spot = pin = null; save(); };
+// The keys this part of the song uses for the chord, with hand and finger. Passing notes are left out.
+function chordKeysUsed(c) {
+  const all = song.notes.filter((n) => n.t < c.t1 - 0.02 && n.t + n.d > c.t0 + 0.05 && c.pcs.includes(n.midi % 12)), own = all.filter((n) => cfg.hand.includes(n.hand)), used = new Map();
+  for (const n of own.length ? own : all) if (keys.has(n.midi) && !used.has(n.midi)) used.set(n.midi, n);
+  if (!used.size) c.midis.forEach((m, i) => used.set(m + 12, { hand: 'R', f: hold(c, 'R')[i] }));
+  return used;
+}
+$('chordPlay').onclick = () => { const c = boxed; if (!c || c.empty) return; muteMicUntil = performance.now() + 1700;
+  pin = { c, keys: chordKeysUsed(c) }; spot = { c, t0: c.t0, t1: c.t1, at: songT };
+  const list = [...pin.keys.keys()].sort((a, b) => a - b); list.forEach((m, i) => { tone(m, 1.1, 0.13, !cfg.touch ? EVEN : i === list.length - 1 ? 0.68 : i ? 0.54 : 0.6); }); };
 
 // ---------- Adding songs ----------
 let reading = null;
@@ -873,7 +871,7 @@ $('source').onclick = async () => {
   await startInput(); if (cfg.input === 'mic' && inputError === BLOCKED && $('card').hidden) { if (playing) setPlaying(false); blocked(); }
 };
 $('device').add(new Option('Turn the microphone on first', '')); $('input').value = cfg.input; $('names').value = cfg.names; $('sens').value = cfg.sens; $('a4').value = cfg.a4; $('paper').value = cfg.paper;
-$('only').checked = cfg.only; $('hints').checked = cfg.hints; $('fingers').checked = cfg.fingers; $('click').checked = cfg.click; $('lenient').checked = cfg.lenient; $('full').checked = cfg.full;
+$('only').checked = cfg.only; $('hints').checked = cfg.hints; $('fingers').checked = cfg.fingers; $('touch').checked = cfg.touch; $('click').checked = cfg.click; $('lenient').checked = cfg.lenient; $('full').checked = cfg.full;
 $('input').onchange = (e) => { cfg.input = e.target.value; inputError = ''; save(); showInputRows(); if (midi) startMidi(); startInput(); };
 $('device').onchange = (e) => { cfg.device = e.target.value; save(); stopMic(); startMic(); };
 $('sens').oninput = (e) => { cfg.sens = +e.target.value; if (detector) detector.sensitivity = cfg.sens / 100; save(); };
@@ -884,6 +882,7 @@ $('paper').onchange = (e) => { cfg.paper = e.target.value; save(); applyTheme();
 $('only').onchange = (e) => { cfg.only = e.target.checked; if (detector) detector.pianoOnly = cfg.only; save(); };
 $('hints').onchange = (e) => { cfg.hints = e.target.checked; save(); };
 $('fingers').onchange = (e) => { cfg.fingers = e.target.checked; save(); };
+$('touch').onchange = (e) => { cfg.touch = e.target.checked; save(); };
 $('click').onchange = (e) => { cfg.click = e.target.checked; save(); };
 $('lenient').onchange = (e) => { cfg.lenient = e.target.checked; save(); };
 $('full').onchange = (e) => { cfg.full = e.target.checked; save(); layout(); };
@@ -917,5 +916,5 @@ if (window.top === window) {
 }
 
 // For the tests
-window.__piano = () => ({ screen, editor: editor.state(), out: outFile && [outFile.name, outFile.size], chord: $('chord').hidden ? null : [$('chordTop').textContent, $('chordName').textContent, $('chordNotes').textContent], tray: tray.map((p) => p.file.name), box: cfg.view === 'staff' && inkBox && isFinite(inkBox[0]) ? { ink: inkBox.map((y) => y + staffTop), top: staffTop, line: lineY, cut: low.matches && !document.body.classList.contains('quiet') && staffTop < headH - 1 } : null, songNow: songT + ((performance.now() - last) / 1000) * (cfg.speed / 100), judge: judge && { lag: judge.lag, states: judge.list.map((x) => x.state), devs: judge.devs.map(Math.round), result: { ...judge.result(), bad: judge.result().bad.size } }, count: countText(), diary: diary.log, fingers: song.notes.map((n) => n.f), stepIdx, steps: steps.length, songT, playing, wrong, ended, listening: !!stream, inputError, mode, view: cfg.view, active: micActive, loop, wrongLog, theme: [theme.bg.id, theme.skin.id], gl: gfx.ok, shaderErrors: gfx.errors, title: song.title, notes: song.notes.length, waiting: [...(steps[stepIdx]?.notes || [])], keys: [...keys].map(([m, k]) => [m, k.x + k.w / 2, lineY + (k.black ? keyH * 0.3 : keyH * 0.8)]),
+window.__piano = () => ({ screen, editor: editor.state(), out: outFile && [outFile.name, outFile.size], chord: $('chord').hidden ? null : [$('chordTop').textContent, $('chordName').textContent, $('chordNotes').textContent], pin: pin && [...pin.keys].map(([m, n]) => [m, n.hand, n.f]), tray: tray.map((p) => p.file.name), box: cfg.view === 'staff' && inkBox && isFinite(inkBox[0]) ? { ink: inkBox.map((y) => y + staffTop), top: staffTop, line: lineY, cut: low.matches && !document.body.classList.contains('quiet') && staffTop < headH - 1 } : null, songNow: songT + ((performance.now() - last) / 1000) * (cfg.speed / 100), judge: judge && { lag: judge.lag, states: judge.list.map((x) => x.state), devs: judge.devs.map(Math.round), result: { ...judge.result(), bad: judge.result().bad.size } }, count: countText(), diary: diary.log, fingers: song.notes.map((n) => n.f), stepIdx, steps: steps.length, songT, playing, wrong, ended, listening: !!stream, inputError, mode, view: cfg.view, active: micActive, loop, wrongLog, theme: [theme.bg.id, theme.skin.id], gl: gfx.ok, shaderErrors: gfx.errors, title: song.title, notes: song.notes.length, waiting: [...(steps[stepIdx]?.notes || [])], keys: [...keys].map(([m, k]) => [m, k.x + k.w / 2, lineY + (k.black ? keyH * 0.3 : keyH * 0.8)]),
   gaps: (() => { const s = [...gaps].sort((a, b) => a - b); return { mid: s[s.length >> 1], p95: s[Math.floor(s.length * 0.95)], max: s.at(-1) }; })() });

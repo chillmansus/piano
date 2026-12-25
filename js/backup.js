@@ -9,9 +9,10 @@ export const looksRight = (start) => /^\s*\{\s*"piano"\s*:\s*"songs"/.test(start
 
 function song(s) { // only what a song may hold, so a broken file cannot break the app
   if (!s || typeof s.id !== 'string' || !/^[\w-]{1,40}$/.test(s.id) || !Array.isArray(s.n) || !s.n.length || s.n.length > 60000) return null;
-  const n = s.n.filter((x) => Array.isArray(x) && Number.isInteger(x[0]) && num(x[0], 21, 108) && num(x[1], 0, 1e5) && num(x[2], 0, 1e4)).map((x) => [x[0], x[1], x[2], x[3] ? 1 : 0, num(x[4], 0, 1e6) ? x[4] : 0, num(x[5], 0, 1e4) ? x[5] : 0, typeof x[6] === 'string' && /^[a-z.]{0,6}$/i.test(x[6]) ? x[6] : '', num(x[7], 1, 5) ? x[7] : 0, nums(x[8], 0, 1e4) && x[8].length % 3 === 0 ? x[8] : 0]); if (!n.length) return null;
+  const n = s.n.filter((x) => Array.isArray(x) && Number.isInteger(x[0]) && num(x[0], 21, 108) && num(x[1], 0, 1e5) && num(x[2], 0, 1e4)).map((x) => [x[0], x[1], x[2], x[3] ? 1 : 0, num(x[4], 0, 1e6) ? x[4] : 0, num(x[5], 0, 1e4) ? x[5] : 0, typeof x[6] === 'string' && /^[a-z.]{0,6}$/i.test(x[6]) ? x[6] : '', num(x[7], 1, 5) ? x[7] : 0, num(x[8], 0, 1) ? x[8] : 0, nums(x[9], 0, 1e4) && x[9].length % 3 === 0 ? x[9] : 0]); if (!n.length) return null;
   const o = { id: s.id, title: text(s.title, 80) || 'Song', by: text(s.by, 80), from: s.from === 'sheet' ? 'sheet' : undefined, key: Number.isInteger(s.key) && num(s.key, -7, 7) ? s.key : undefined, spq: num(s.spq, 0.05, 10) ? s.spq : undefined, bar: num(s.bar, 0.25, 64) ? s.bar : undefined, n };
   if (nums(s.bars, 0, 1e6) && s.bars.length < 10000 && s.bars.every((v, i) => !i || v > s.bars[i - 1])) { o.bars = s.bars; if (Array.isArray(s.boxes) && s.boxes.every((b) => nums(b, 0, 1e4) && b.length === 8)) o.boxes = s.boxes; if (nums(s.check, 0, s.bars.length - 1)) o.check = s.check; }
+  if (Array.isArray(s.signs)) { const l = s.signs.filter((x) => x && num(x.q, 0, 1e6) && /^[pmf]{1,4}$/.test(x.s)).map((x) => ({ q: x.q, s: x.s })); if (l.length) o.signs = l; }
   if (num(s.end, 0.25, 64)) o.end = s.end; if (num(s.edited, 0, 1e14)) o.edited = s.edited;
   try { if (Array.isArray(s.pages) && s.pages.length <= 200) o.pages = s.pages.map((p) => (p && num(p.w, 1, 1e4) && num(p.h, 1, 1e5) && typeof p.jpg === 'string' ? { w: p.w, h: p.h, jpg: bytes(p.jpg) } : null)); } catch { /* the notes still work without the picture */ }
   return o;

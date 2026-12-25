@@ -21,12 +21,12 @@ export function createEditor(app) {
   const shape = () => { for (const l of [4, 2, 1, 0.5, 0.25, 0.125]) for (const [k, d, t] of [[1, false, false], [1.5, true, false], [2 / 3, false, true]]) if (Math.abs(picked.l - l * k) < 0.02) return [l, d, t]; return [picked.l >= 4 ? 4 : [4, 2, 1, 0.5, 0.25, 0.125].find((l) => l <= picked.l + 0.02) || 0.125, null, null]; };
   const base = () => shape()[0], dotted = () => !!shape()[1], three = () => !!shape()[2], length = (l, d, t) => act((s) => setLength(s, picked, l * (d ? 1.5 : t ? 2 / 3 : 1), push));
 
-  const snap = () => ({ bar, at: picked ? song.notes.indexOf(picked) : -1, end: song.end, bars: [...song.bars], notes: song.notes.map((n) => ({ ...n })) });
+  const snap = () => ({ bar, at: picked ? song.notes.indexOf(picked) : -1, end: song.end, bars: [...song.bars], signs: song.signs?.map((s) => ({ ...s })), notes: song.notes.map((n) => ({ ...n })) });
   function act(change, sound = true) {
     if (!song) return; const was = snap(); stop(); const r = change(song); if (!r.ok) { say(r.why, true); return r; }
     undo.push(was); if (undo.length > 60) undo.shift(); dirty = true; picked = r.note; if (picked) bar = barOf(song, picked.q); say(r.tight ? 'Added. The bar is full now, so check the lengths.' : ''); if (picked && sound) app.play(picked.midi, 0.5); song.check = song.check?.filter((b) => b !== bar); song.edited = Date.now(); app.changed(song); show(); return r;
   }
-  $('undo').onclick = () => { const u = undo.pop(); if (!u) return; stop(); Object.assign(song, { bars: u.bars, notes: u.notes, end: u.end }); bar = u.bar; picked = u.notes[u.at] || null; place = null; song.edited = Date.now(); app.changed(song); say('Undone.'); show(); };
+  $('undo').onclick = () => { const u = undo.pop(); if (!u) return; stop(); Object.assign(song, { bars: u.bars, signs: u.signs, notes: u.notes, end: u.end }); bar = u.bar; picked = u.notes[u.at] || null; place = null; song.edited = Date.now(); app.changed(song); say('Undone.'); show(); };
   $('editPush').onchange = (e) => { push = e.target.checked; };
   $('octDown').onclick = () => act((s) => setPitch(s, picked, picked.midi - 12)); $('octUp').onclick = () => act((s) => setPitch(s, picked, picked.midi + 12));
   $('editBack').onclick = () => act((s) => move(s, picked, -1, push)); $('editOn').onclick = () => act((s) => move(s, picked, 1, push)); $('editHand').onclick = () => act((s) => setHand(s, picked)); $('editCut').onclick = () => act((s) => remove(s, picked, push));
@@ -70,7 +70,7 @@ export function createEditor(app) {
   }
   function drawBar() {
     const [g, W, H] = fit($('editStaff')); spots = []; if (!W) return; const spq = song.spq || 0.6, i0 = Math.max(0, bar - 3), [a, b] = span(song, bar), from = song.bars[i0], copies = song.notes.filter((n) => n.q > from - 0.02 && n.q < b - 0.02).map((n) => ({ ...n, t: n.q * spq, d: n.l * spq, ref: n }));
-    const e = engrave({ ...song, key, spq, notes: copies, bars: [...song.bars.slice(i0, bar + 1), b, b + 4] }), [t0, t1] = [a * spq, b * spq]; const roomy = new Set(copies.filter((n) => n.q > a - 0.02).map((n) => Math.round(n.q * 50))).size * 30 < W - 120; Object.assign(e, reach(e.chords.filter((c) => c.bar === bar - i0 && c.heads)));
+    const e = engrave({ ...song, key, spq, notes: copies, signs: song.signs?.filter((s) => s.q > a - 0.02 && s.q < b - 0.02), bars: [...song.bars.slice(i0, bar + 1), b, b + 4] }), [t0, t1] = [a * spq, b * spq]; const roomy = new Set(copies.filter((n) => n.q > a - 0.02).map((n) => Math.round(n.q * 50))).size * 30 < W - 120; Object.assign(e, reach(e.chords.filter((c) => c.bar === bar - i0 && c.heads)));
     ({ spots } = drawStaff(g, e, { W, H, songT: t0, only: [t0, t1], paper: app.paper(), glowR: INKS.R, rows: app.names() ? 1 : 0, state: (n) => (n.ref === picked || playing?.has(n.ref) ? 'next' : ''), name: (heads) => (app.names() && (roomy || heads.some((h) => h.n.ref === picked)) ? heads.map((h) => app.name(h.n.midi)).join(' ') : ''), finger: () => '' })); spots = spots.map((s) => ({ ...s, n: s.n.ref }));
     const s = spots.find((v) => v.n === picked); if (s) { g.strokeStyle = app.paper() === 'dark' ? '#ffd27a' : INKS[picked.hand]; g.lineWidth = 2.5; g.beginPath(); g.arc(s.x, s.y, 13, 0, 7); g.stroke(); }
   }

@@ -65,6 +65,7 @@ export function insert(song, { q, l, midi, hand, at, apart }, push = true, loose
   while (!apart && taken(song, null, q, midi, hand)) { if (++midi > 108) return no(TWICE); }
   const here = song.notes.filter((o) => o.hand === hand && near(o.q, q)), joins = here.length && !apart, n = { midi, hand, q, l, t: time.at(q), d: l * time.pace(q) * 0.95, ...(at && { at }) }, next = push && !joins ? [...here, ...later(song, n, here)] : [], by = next.length ? Math.max(0, q + l - next[0].q) : 0; let tight = false;
   if (by > NEAR && next.at(-1).q + by > end - NEAR) { if (!loose) return no(FULL); tight = true; } else if (by > NEAR) shift(next, by, time);
+  const like = song.notes.filter((o) => o.v).sort((a, b) => Math.abs(a.q - q) - Math.abs(b.q - q))[0]; if (like) n.v = like.v; // as loud as the notes around it
   song.notes.push(n); return yes(song, n, { tight });
 }
 export function addBeside(song, n, where, push = true) {
@@ -82,7 +83,7 @@ export function setBeats(song, i, len) { // a longer or shorter bar moves everyt
   const [a, end] = span(song, i), by = len - (end - a), time = clock(song); if (len < 0.5 || len > 16) return no('A bar has between half a beat and 16 beats.');
   if (inBar(song, i).some((n) => n.q > a + len - NEAR)) return no('A note starts in that last beat. Move or delete it first.');
   if (i === song.bars.length - 1) { song.end = len; return yes(song, null); } const dt = by * time.pace(end - 0.02);
-  for (const n of song.notes) if (n.q > end - NEAR) { n.q += by; n.t += dt; } for (let j = i + 1; j < song.bars.length; j++) song.bars[j] += by; return yes(song, null);
+  for (const n of song.notes) if (n.q > end - NEAR) { n.q += by; n.t += dt; } for (let j = i + 1; j < song.bars.length; j++) song.bars[j] += by; for (const s of song.signs || []) if (s.q > end - NEAR) s.q += by; return yes(song, null);
 }
 
 // Where a tap on the picture belongs. box: the bar on the page [page, x0, y0, x1, y1, space, top line, bottom line]; w and h: size of the page

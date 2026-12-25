@@ -2,7 +2,7 @@
 import { parseMidi } from './midi.js';
 import { parseMusicXml, readMxl } from './musicxml.js';
 
-const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/'; // only fetched when a PDF is opened
+const PDFJS = new URL('../lib/pdfjs-4.10.38/', import.meta.url).href; // our own copy, so no outside code ever runs here
 const base = (f) => f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'New song';
 const LONG = 3200; // longest side of a page picture, enough for small notes and light enough for phones
 
@@ -34,7 +34,7 @@ async function photo(file, turn = 0) {
   } finally { URL.revokeObjectURL(url); }
 }
 async function* pdfPages(file, onCount) {
-  let lib; try { lib = await import(`${PDFJS}pdf.min.mjs`); } catch { throw new Error('Opening a PDF needs an internet connection the first time. A photo or screenshot of the page also works.'); }
+  let lib; try { lib = await import(`${PDFJS}pdf.min.mjs`); } catch { throw new Error('The PDF reader could not be loaded. Connect to the internet and try again, or use a photo of the page.'); }
   lib.GlobalWorkerOptions.workerSrc = `${PDFJS}pdf.worker.min.mjs`;
   let doc; try { doc = await lib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise; } catch (e) { throw new Error(e?.name === 'PasswordException' ? 'This PDF is locked with a password.' : 'This PDF cannot be opened.'); }
   const n = Math.min(doc.numPages, 20); onCount(n);
@@ -73,13 +73,18 @@ async function fromPictures(title, pages, count, step, signal) {
     return { title, notes, bars: m.bars, bar: m.usual, key: m.key, spq, from: 'sheet', measures: m.measures, odd: m.odd, check: m.check, boxes: m.boxes, pics, empty, read: i };
   } finally { r.stop(); }
 }
+// Broken numbers or a song of many hours would freeze the player later, so they are turned away here.
+function checked(s) {
+  const ok = s.notes.length <= 60000 && s.notes.every((n) => [n.midi, n.t, n.d, n.q, n.l].every(Number.isFinite) && n.t >= 0 && n.d >= 0 && n.t + n.d < 18000 && n.q < 60000 && n.l < 2000);
+  if (!ok) throw new Error('This file is damaged or far too long.'); return s;
+}
 export async function openFiles(files, step = () => {}, signal) {
   const list = [...files], f = list[0], name = f.name.toLowerCase(), head = new Uint8Array(await f.slice(0, 5).arrayBuffer()), magic = String.fromCharCode(...head);
-  if (magic.startsWith('MThd') || /\.midi?$/.test(name)) { try { return { title: base(f), ...parseMidi(await f.arrayBuffer()) }; } catch (e) { throw e instanceof RangeError ? new Error('This MIDI file is damaged or cut short.') : e; } }
+  if (magic.startsWith('MThd') || /\.midi?$/.test(name)) { try { return checked({ title: base(f), ...parseMidi(await f.arrayBuffer()) }); } catch (e) { throw e instanceof RangeError ? new Error('This MIDI file is damaged or cut short.') : e; } }
   if (list.every(isPage) && (list.length > 1 || isPic(f))) return openPages(list.map((file) => ({ file })), step, signal);
   if (magic === '%PDF-' || /\.pdf$/.test(name)) { let n = 1; step('Opening the PDF', 0.03); return fromPictures(base(f), pdfPages(f, (v) => { n = v; }), () => n, step, signal); }
-  if (magic.startsWith('PK') || /\.mxl$/.test(name)) { const s = parseMusicXml(await readMxl(await f.arrayBuffer())); return { ...s, title: s.title || base(f) }; }
-  if (/\.(musicxml|xml)$/.test(name) || /^\s*(\uFEFF)?\s*</.test(await f.slice(0, 40).text())) { const s = parseMusicXml(await f.text()); return { ...s, title: s.title || base(f) }; }
+  if (magic.startsWith('PK') || /\.mxl$/.test(name)) { const s = parseMusicXml(await readMxl(await f.arrayBuffer())); return checked({ ...s, title: s.title || base(f) }); }
+  if (/\.(musicxml|xml)$/.test(name) || /^\s*(\uFEFF)?\s*</.test(await f.slice(0, 40).text())) { if (f.size > 8e7) throw new Error('This file is too large.'); const s = parseMusicXml(await f.text()); return checked({ ...s, title: s.title || base(f) }); }
   throw new Error('This file type is not supported. Use a photo, PDF, MusicXML or MIDI file.');
 }
 // pages: [{ file, turn }] in the order they are played. Photos and PDF files can be mixed.
