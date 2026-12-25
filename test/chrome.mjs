@@ -17,12 +17,13 @@ export async function open(port, dir, args = []) {
     else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
     else if (m.method === 'Runtime.consoleAPICalled') logs.push(m.params.type + ': ' + m.params.args.map((a) => a.value ?? a.description).join(' '));
   };
-  const send = (method, params = {}) => new Promise((r) => { q.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  let over = false; ws.onclose = () => { if (!over) { console.log('Chrome closed by itself'); process.exit(3); } };
+  const send = (method, params = {}) => new Promise((r) => { q.set(++id, r); ws.send(JSON.stringify({ id, method, params })); const mine = id, t = setTimeout(() => { if (!over && q.has(mine)) console.log(`still waiting for ${method}`, JSON.stringify(params).slice(0, 160)); }, 15000); t.unref(); });
   const ev = async (x) => { const r = await send('Runtime.evaluate', { expression: x, returnByValue: true, awaitPromise: true, userGesture: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result?.value; };
   await send('Runtime.enable'); await send('Page.enable');
   return { send, ev, errors, logs,
     shot: async (f, clip) => writeFileSync(f, Buffer.from((await send('Page.captureScreenshot', clip ? { clip: { ...clip, scale: 1 } } : {})).data, 'base64')),
-    until: async (x, ms = 10000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await ev(x).catch(() => false)) return true; await wait(50); } return false; },
+    until: async (x, ms = 10000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await Promise.race([ev(x).catch(() => false), wait(2500)])) return true; await wait(50); } return false; },
     go: async (url) => { await send('Page.navigate', { url }); },
-    close: async () => { await Promise.race([send('Browser.close'), wait(800)]); c.kill(); } };
+    close: async () => { over = true; await Promise.race([send('Browser.close'), wait(800)]); c.kill(); } };
 }

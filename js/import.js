@@ -45,6 +45,13 @@ async function* pdfPages(file, onCount) {
   }
   doc.destroy();
 }
+// a small grey picture of the page, kept so the notes can be compared with it later
+async function small({ gray, w, h }) {
+  try {
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'), d = g.createImageData(w, h); for (let i = 0, j = 0; i < gray.length; i++, j += 4) { d.data[j] = d.data[j + 1] = d.data[j + 2] = gray[i]; d.data[j + 3] = 255; }
+    g.putImageData(d, 0, 0); const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.6)); c.width = c.height = 0; return b && { w, h, jpg: await b.arrayBuffer() };
+  } catch { return null; } // the song works without it
+}
 function reader() { // the heavy work runs beside the page so nothing freezes
   const w = new Worker(new URL('./omr-worker.js', import.meta.url), { type: 'module' }); let wait;
   w.onmessage = (e) => { if (e.data.error) wait.no(new Error('This picture could not be read. Try a sharper one.')); else wait.ok(e.data.result); };
@@ -53,17 +60,17 @@ function reader() { // the heavy work runs beside the page so nothing freezes
   return { page: (p) => ask({ page: p }, [p.gray.buffer]), finish: () => ask({ finish: true }), stop: () => w.terminate() };
 }
 async function fromPictures(title, pages, count, step, signal) {
-  const r = reader(), empty = []; let i = 0, staves = 0;
+  const r = reader(), empty = [], pics = []; let i = 0, staves = 0;
   const halt = () => { if (signal?.aborted) throw new DOMException('Stopped', 'AbortError'); };
   try {
-    for await (const p of pages) { halt(); step(`Reading page ${++i} of ${count()}`, (i - 0.6) / count()); const got = (await r.page(p)).staves || 0; if (!got) empty.push(i); staves += got; halt(); }
+    for await (const p of pages) { halt(); step(`Reading page ${++i} of ${count()}`, (i - 0.6) / count()); const { staves: got = 0, pic } = await r.page(p); pics.push(pic ? await small(pic) : null); if (!got) empty.push(i); staves += got; halt(); }
     step('Putting the notes together', 0.98);
     const m = await r.finish();
     if (!staves) throw new Error('No music staves were found. Take the photo straight from above, in good light, with the page filling the picture.');
     if (m.notes.length < 3) throw new Error('Staves were found but hardly any notes. A sharper or larger picture should help.');
-    const spq = 60 / 90, notes = m.notes.map((n) => ({ midi: n.midi, t: n.q * spq, d: n.d * spq * 0.95, hand: n.staff ? 'L' : 'R', q: n.q, l: n.d }));
+    const spq = 60 / 90, notes = m.notes.map((n) => ({ midi: n.midi, t: n.q * spq, d: n.d * spq * 0.95, hand: n.staff ? 'L' : 'R', q: n.q, l: n.d, at: n.at }));
     const start = m.bars[0] ? 0 : notes[0].t; for (const n of notes) n.t -= start;
-    return { title, notes, bars: m.bars, bar: m.usual, key: m.key, spq, from: 'sheet', measures: m.measures, odd: m.odd, empty, read: i };
+    return { title, notes, bars: m.bars, bar: m.usual, key: m.key, spq, from: 'sheet', measures: m.measures, odd: m.odd, check: m.check, boxes: m.boxes, pics, empty, read: i };
   } finally { r.stop(); }
 }
 export async function openFiles(files, step = () => {}, signal) {

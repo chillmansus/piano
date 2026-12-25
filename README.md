@@ -10,6 +10,9 @@ and waits until you play the right note.
 - **Add sheet music:** photos, scans, PDF, MusicXML or MIDI files become a song you can play. Long pieces can be put
   together from many photos. Reading pictures is
   not perfect, so listen once and compare ([how well it reads](test/RESULTS.md)). Opening a PDF needs the internet.
+- **Fix notes:** your sheet and what the app plays, one bar at a time. Tap a note to change its pitch, length or hand, or tap
+  a missed one on the sheet to add it.
+- **Backup:** all songs, sheet pictures and the diary in one file, to keep, to move to another phone, or to send one song.
 - **Colors:** the Themes button has 100 backgrounds, 100 note styles, and your own colors for each hand.
 - **Song notes:** key, time, style, and the techniques in the song with the bars they are in.
 - **Finger numbers:** a suggested finger for every note, or the ones printed in a MusicXML file.

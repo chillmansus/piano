@@ -297,7 +297,7 @@ export function readPage(gray, w0, h0, opt = {}) {
   // an octave line between two lines of music belongs to the nearer one
   for (let i = 1; i < systems.length; i++) { const p = systems[i - 1], q = systems[i], low = p.octaves?.[p.staves - 1] || [], high = q.octaves?.[0] || [], twin = (a, l) => l.find((e) => Math.abs(e.y - a.y) < 1.8 * S && Math.min(a.x1, e.x1) > Math.max(a.x0, e.x0));
     for (const a of [...low]) { const e = !a.up && twin(a, high); if (e) { if (a.far <= e.far) high.splice(high.indexOf(e), 1); else low.splice(low.indexOf(a), 1); } } }
-  return { systems, space: S / k, staves: staves.length, debug: opt.debug ? { w, h, b, r, S, T, staves, tan, k } : null };
+  return { systems, w, h, pic: opt.pic ? g : null, space: S / k, staves: staves.length, debug: opt.debug ? { w, h, b, r, S, T, staves, tan, k } : null };
 
   function readSystem(st) {
     const spread = (a) => { const o = Int32Array.from(a, ([i, j]) => j * w + i); for (let i = o.length - 1; i > 0; i--) { const j = (i * 7919 + 13) % (i + 1), t = o[i]; o[i] = o[j]; o[j] = t; } return o; }, edge = Math.ceil(S * 1.4);
@@ -750,7 +750,7 @@ export function readPage(gray, w0, h0, opt = {}) {
     if (st.length === 2) for (const f of [0, 1]) for (const m of sys.meters[f]) if (!sys.meters[1 - f].some((o) => Math.abs(o.x0 - m.x0) < 2 * S)) for (let i = items.length; i--;) if (items[i].staff !== f && items[i].x > m.x0 - 0.3 * S && items[i].x < m.x1 + 0.2 * S) items.splice(i, 1); // the same time stands on both staves
     for (let i = items.length; i--;) if (!items[i].rest && !items[i].heads.length) items.splice(i, 1);
     if (st.length === 1) sys.bars = sys.bars.filter((x) => !items.some((i) => i.stem && Math.abs(i.stem.x - x) < 0.35 * S));
-    sys.S = S; sys.x1 = x1;
+    sys.S = S; sys.x0 = x0; sys.x1 = x1; const mid = (x0 + x1) / 2; sys.y0 = st[0].top(mid); sys.y1 = st.at(-1).top(mid) + 4 * S;
     return sys;
   }
 }
@@ -844,6 +844,7 @@ function settle(m, usual) {
 }
 // Turns the pages' symbols into notes with times, in quarters.
 export function toNotes(pages, opt = {}) {
+  pages.forEach((p, i) => p.systems.forEach((s) => { s.page = i; s.size = [p.w, p.h]; }));
   const measures = [], systems = pages.flatMap((p) => p.systems).filter((s) => s.items.some((i) => i.heads.length));
   if (!systems.length) return { notes: [], measures: 0, bars: [], key: 0 };
   // the key is the same on most lines: trust the majority, unless it changes for several lines
@@ -864,7 +865,7 @@ export function toNotes(pages, opt = {}) {
     for (const [pi, part] of parts.entries()) {
       const from = pi ? bars[pi - 1] : -1e9, to = bars[pi] ?? 1e9, here = (l) => l.find((t) => (t.first ? pi === 0 : t.x > from - S && t.x < from + S)), turn = here(turns[si]); if (turn) setKey(vote(own[si] + turns[si].indexOf(turn) + 1, si + 1));
       const time = here(alone.map((t) => ({ ...t, first: t.x0 < (s.bars.find((x) => x > s.items[0]?.x) ?? 1e9) && t.x < s.x1 && !bars.some((b) => Math.abs(b - t.x) < S) }))); if (time) meter = { len: time.len };
-      if (!part.some((i) => i.heads.length)) { if (part.length) measures.push({ cols: [], rest: true, meter }); continue; }
+      if (!part.some((i) => i.heads.length)) { if (part.length) measures.push({ cols: [], rest: true, meter, sys: s, from, to }); continue; }
       part.sort((a, b) => a.x - b.x);
       const held = [new Map(), new Map()];
       for (const it of part) {
@@ -877,7 +878,7 @@ export function toNotes(pages, opt = {}) {
       }
       const cols = [], quick = (o) => !o.rest && o.g % 1e5 && o.d <= 0.25 && o.heads.every((z) => Math.abs(z.x - o.heads[0].x) < 0.3 * S); // six against eight: the hands play right after each other
       for (const it of part) { const c = cols.at(-1); if (c && it.x - c.x < 0.8 * S && !(it.x - c.x > 0.36 * S && quick(it) && c.items.every((o) => o.staff !== it.staff && quick(o))) && !(c.items.some((o) => o.staff === it.staff && !o.rest && !it.rest && o.stem && it.stem && o.stem.dir === it.stem.dir))) c.items.push(it); else cols.push({ x: it.x, items: [it] }); }
-      measures.push({ cols, sys: s, meter, ...clock(cols) });
+      measures.push({ cols, sys: s, meter, from, to, ...clock(cols) });
     }
   });
   // how long is a bar? The time signature says so; without one, take the length that explains the bars best
@@ -894,19 +895,22 @@ export function toNotes(pages, opt = {}) {
   for (const m of measures) if (!m.rest && m.usual >= 1 && m.cols.length < 64 && !(m === measures[0] && m.len < m.usual - 0.01 && misfit(m, m.len) < 0.5)) { // (the first bar may be a short upbeat)
     if (misfit(m, m.usual) > 0.5 || m.cols.some((c) => c.items.some((i) => i.three))) settle(m, m.usual);
   }
-  const notes = [], bars = []; let T = 0, odd = 0; const lastOf = new Map();
+  // where every bar and note stands on its page, in ten-thousandths of the page
+  const share = (v, all) => Math.max(0, Math.min(1e4, Math.round((v / all) * 1e4))), spotAt = (s, x, y) => [s.page, share(x, s.size[0]), share(y, s.size[1])];
+  const boxes = measures.map(({ sys: s, from, to, cols }) => { const ys = cols.flatMap((c) => c.items.flatMap((i) => i.heads.map((z) => z.y))), [, a, b] = spotAt(s, Math.max(from, s.x0) - 0.6 * s.S, Math.min(s.y0 - 4 * s.S, ...ys.map((y) => y - 2.5 * s.S))), [, c, d] = spotAt(s, Math.min(to, s.x1) + 0.6 * s.S, Math.max(s.y1 + 4 * s.S, ...ys.map((y) => y + 2.5 * s.S))); return [s.page, a, b, c, d, share(s.S, s.size[1]), share(s.y0, s.size[1]), share(s.y1, s.size[1])]; });
+  const notes = [], bars = [], check = []; let T = 0, odd = 0; const lastOf = new Map();
   measures.forEach((m, mi) => {
     const usual = m.usual; bars.push(T); if (m.rest) { T += usual; return; }
     let len = Math.abs(m.len - usual) < 0.01 ? m.len : m.last < usual && (mi > 0 || m.len > usual) && mi < measures.length - 1 ? usual : m.len;
-    if (Math.abs(m.len - usual) > 0.01 && mi && mi < measures.length - 1) odd++;
+    if (Math.abs(m.len - usual) > 0.01 && mi && mi < measures.length - 1) { odd++; check.push(mi); } else if (misfit(m, len) > 0.5) check.push(mi);
     for (const c of m.cols) for (const it of c.items) for (const z of it.heads) {
       const k = it.staff + ':' + z.st, prev = lastOf.get(k), arcs = m.sys.arcs[it.staff], S = m.sys.S;
       // a tie: same pitch right after, with an arc between the two heads (or an arc ending at this head after a line break)
       const tied = prev && (!z.acc || z.midi === prev.midi) && Math.abs(prev.note.q + prev.note.d - (T + c.t)) < 0.02 && (prev.sys === m.sys
         ? arcs.some((a) => a.x0 > prev.x - 0.3 * S && a.x0 < prev.x + 1.6 * S && a.x1 < z.x + 0.3 * S && a.x1 > z.x - 1.6 * S && Math.abs(a.cy - z.y) < 1.5 * S)
         : prev.sys.arcs[it.staff].some((a) => a.x0 > prev.x - 0.3 * S && a.x0 < prev.x + 1.6 * S && a.x1 > prev.sys.x1 - 3 * S && Math.abs(a.cy - prev.y) < 1.5 * S));
-      if (tied) { prev.note.d += it.d; lastOf.set(k, { ...prev, x: z.x, y: z.y, sys: m.sys }); continue; }
-      const note = { midi: z.midi, q: T + c.t, d: it.d, staff: m.sys.staves > 1 ? it.staff : 0 };
+      if (tied) { prev.note.d += it.d; prev.note.at.push(...spotAt(m.sys, z.x, z.y)); lastOf.set(k, { ...prev, x: z.x, y: z.y, sys: m.sys }); continue; }
+      const note = { midi: z.midi, q: T + c.t, d: it.d, staff: m.sys.staves > 1 ? it.staff : 0, at: spotAt(m.sys, z.x, z.y) };
       if (opt.debug) note.src = { sys: m.sys, x: z.x, y: z.y, it };
       if (note.midi < 21 || note.midi > 108) continue;
       if (prev && prev.note.q === note.q && prev.midi === z.midi) { prev.note.d = Math.max(prev.note.d, note.d); continue; } // two voices on one key
@@ -914,5 +918,5 @@ export function toNotes(pages, opt = {}) {
     }
     T += len;
   });
-  return { notes: notes.sort((a, b) => a.q - b.q || a.midi - b.midi), measures: measures.length, odd, usual, bars, key: keys.reduce((b, v, _, a) => (a.filter((z) => z === v).length > a.filter((z) => z === b).length ? v : b), keys[0]) };
+  return { notes: notes.sort((a, b) => a.q - b.q || a.midi - b.midi), measures: measures.length, odd, check, boxes, usual, bars, key: keys.reduce((b, v, _, a) => (a.filter((z) => z === v).length > a.filter((z) => z === b).length ? v : b), keys[0]) };
 }

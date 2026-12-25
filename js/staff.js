@@ -24,6 +24,7 @@ export function spell(midi, key) {
   const major = (((key * 7) % 12) + 12) % 12, sharp = key >= 0 || pc === (major + 8) % 12 || pc === (major + 6) % 12;
   return sharp ? at(LETTERS.indexOf(pc - 1), 1) : at(LETTERS.indexOf(pc + 1), -1);
 }
+export const pitchAt = (step, key) => LETTERS[((step % 7) + 7) % 7] + keyAlters(key)[((step % 7) + 7) % 7] + (Math.floor(step / 7) + 1) * 12; // the other way round, with the signs of the key
 const nearest = (l) => LENGTHS.reduce((b, v) => (Math.abs(Math.log(v / l)) < Math.abs(Math.log(b / l)) ? v : b));
 
 // Works out everything that does not change while playing.
@@ -32,7 +33,7 @@ export function engrave(song) {
   const spq = song.spq || 0.6, notes = song.notes.map((n) => ({ n, q: n.q ?? n.t / spq, l: n.l ?? n.d / spq }));
   const pairs = []; for (const x of notes) if (!pairs.length || x.q > pairs.at(-1)[0] + 1e-6) pairs.push([x.q, x.n.t]);
   const time = (q) => {
-    let i = 0, j = pairs.length - 1; if (!pairs.length) return 0;
+    let i = 0, j = pairs.length - 1; if (!pairs.length) return q * spq; if (!j) return pairs[0][1] + (q - pairs[0][0]) * spq;
     if (q >= pairs[j][0]) return pairs[j][1] + (q - pairs[j][0]) * (j ? (pairs[j][1] - pairs[Math.max(0, j - 4)][1]) / (pairs[j][0] - pairs[Math.max(0, j - 4)][0]) : spq);
     while (j - i > 1) { const m = (i + j) >> 1; if (pairs[m][0] <= q) i = m; else j = m; }
     return pairs[i][1] + ((q - pairs[i][0]) * (pairs[j][1] - pairs[i][1])) / (pairs[j][0] - pairs[i][0]);
@@ -85,8 +86,11 @@ export function engrave(song) {
   // counts in each bar: quarters, or eighths in short and uneven bars and where notes come in threes
   const per = bars.slice(1).map((b, i) => { const l = b - bars[i]; return Math.max(1, Math.round(l < 1.9 || beat === 1.5 || Math.abs(l - Math.round(l)) > 0.1 ? l * 2 : l)); });
   // how far the music and its labels reach above the top line and below the bottom line, in staff spaces
+  return { key, slurs, per, ...reach(chords), bars: bars.map((q) => time(q)), chords, tight: gaps[Math.floor(gaps.length * 0.12)] || 0.5, long: Math.max(0, ...chords.map((c) => (c.l || 0) * spq)) + 1 };
+}
+export function reach(chords) {
   let above = 2.6, below = 3; for (const c of chords) if (c.heads) { if (c.s) below = Math.max(below, (TOP[1] - 8 - c.heads[0].step) / 2 + (c.up ? 1.9 : 5)); else above = Math.max(above, (c.heads.at(-1).step - TOP[0]) / 2 + (c.up ? 4.4 : 1.2)); }
-  return { key, slurs, per, above, below, bars: bars.map((q) => time(q)), chords, tight: gaps[Math.floor(gaps.length * 0.12)] || 0.5, long: Math.max(0, ...chords.map((c) => (c.l || 0) * spq)) + 1 };
+  return { above, below };
 }
 
 const paths = {};
@@ -94,10 +98,10 @@ const outline = (k) => (paths[k] ??= new Path2D(OUTLINES[k]));
 const INK = { light: { paper: 'rgba(250,246,236,.94)', solid: '#faf6ec', ink: '#1b1a1e', line: '#8d8779', R: '#c2410c', L: '#1d5fbf', good: '#0f8a4a', bad: '#b3261e' }, dark: { paper: 'rgba(9,12,18,.72)', solid: '#0b0f16', ink: '#f2f0ea', line: '#7c8494', R: '#ffb54a', L: '#6fb8ff', good: '#62e39a', bad: '#ff8a7c' } };
 
 // state(note) says 'next', 'hit', 'past', 'off' (other hand) or ''.
-export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR, bleed = 0, rows = 2, band = null, own = null }) { // rows: lines of labels, names and fingers
+export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR, bleed = 0, rows = 2, band = null, own = null, only = null }) { // rows: lines of labels, names and fingers
   const extra = rows ? 1.2 + 1.55 * (rows - 1) : -0.6, up = e.above + extra, dn = e.below + extra - 0.8, tall = 14 + up + dn;
   const c = { ...(INK[paper] || INK.light), ...own }, sp = Math.max(3.6, Math.min(13, H / (tall + 1), W / 32)), y0 = Math.round((H - tall * sp) / 2 + up * sp), tops = [y0, y0 + 10 * sp];
-  const pps = Math.max(80, Math.min(sp * 26, (2.5 * sp) / e.tight)), keyW = Math.abs(e.key) * sp, leftW = Math.round(sp * 4.6 + keyW), px = Math.round(Math.max(leftW + sp * 4, W * 0.26));
+  const keyW = Math.abs(e.key) * sp, leftW = Math.round(sp * 4.6 + keyW), px = Math.round(only ? leftW + sp * 3 : Math.max(leftW + sp * 4, W * 0.26)), pps = only ? (W - px - sp * 0.6) / (only[1] - only[0]) : Math.max(80, Math.min(sp * 26, (2.5 * sp) / e.tight)); // only: one still bar, from and to in seconds
   const X = (t) => px + (t - songT) * pps, Y = (s, step) => tops[s] + ((TOP[s] - step) * sp) / 2;
   const glyph = (k, x, y, color, scale = 1) => { const f = (sp / 250) * scale; g.save(); g.translate(x, y); g.scale(f, -f); g.fillStyle = color; g.fill(outline(k)); g.restore(); };
   const pt = y0 - (up + 0.5) * sp, pb = tops[1] + (4 + dn + 0.5) * sp, ink = [Infinity, -Infinity], mark = (a, b) => { ink[0] = Math.min(ink[0], a); ink[1] = Math.max(ink[1], b); };
@@ -106,8 +110,8 @@ export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR
   const bottom = tops[1] + 4 * sp;
   for (const t of e.bars) { const x = X(t) - sp * 1.5; if (x > leftW && x < W) g.fillRect(Math.round(x), y0, 1.2, bottom - y0 + 1); }
   // the line everything waits at
-  g.save(); const grad = g.createLinearGradient(px - sp * 2.4, 0, px + sp * 2.4, 0); grad.addColorStop(0, 'transparent'); grad.addColorStop(0.5, glowR); grad.addColorStop(1, 'transparent');
-  g.globalAlpha = paper === 'dark' ? 0.3 : 0.24; g.fillStyle = grad; g.fillRect(px - sp * 2.4, pt, sp * 4.8, pb - pt); g.restore();
+  if (!only) { g.save(); const grad = g.createLinearGradient(px - sp * 2.4, 0, px + sp * 2.4, 0); grad.addColorStop(0, 'transparent'); grad.addColorStop(0.5, glowR); grad.addColorStop(1, 'transparent');
+  g.globalAlpha = paper === 'dark' ? 0.3 : 0.24; g.fillStyle = grad; g.fillRect(px - sp * 2.4, pt, sp * 4.8, pb - pt); g.restore(); }
   if (band) { const a = Math.max(leftW, X(band[0]) - sp * 1.5), b = X(band[1]) - sp * 1.5; if (b > a) { g.save(); g.globalAlpha = 0.2; g.fillStyle = glowR; g.fillRect(a, pt, b - a, pb - pt); g.restore(); } }
   const hw = 1.3 * sp, spots = [];
   const beams = new Set();
@@ -115,7 +119,7 @@ export function drawStaff(g, e, { W, H, songT, state, name, finger, paper, glowR
   const fade = (h) => { const s = state(h.n); return s === 'off' ? 0.25 : s === 'past' ? 0.5 : 1; };
   const from = songT - px / pps - e.long, to = songT + (W - px) / pps + 0.3;
   for (const ch of e.chords) {
-    if (ch.t < from) continue; if (ch.t > to) break;
+    if (ch.t < from || (only && (ch.t < only[0] - 0.01 || ch.t > only[1] - 0.01))) continue; if (ch.t > to) break;
     const x = X(ch.t);
     if (ch.rest) { if (x > -20) glyph(ch.rest, x - hw / 2, tops[ch.s] + (ch.rest === 'E4E3' ? 1 : 2) * sp, c.ink); continue; }
     if (x < -sp * 8) continue;

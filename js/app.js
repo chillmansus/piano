@@ -14,6 +14,9 @@ import { study } from './technique.js';
 import { addFingers } from './fingers.js';
 import { createJudge, beats, OVERTONES } from './timing.js';
 import { createDiary } from './diary.js';
+import { createEditor } from './editor.js';
+import { putSheet, getSheet, dropSheet, sheetIds, holdOn } from './store.js';
+import { write as writeBackup, read as readBackup, looksRight, compare, mergeDiary, settingsOut, settingsIn, fileName } from './backup.js';
 
 const $ = (id) => document.getElementById(id), all = (q) => document.querySelectorAll(q);
 const phone = matchMedia('(max-width:700px),(max-height:480px)'), low = matchMedia('(max-height:480px)');
@@ -278,7 +281,7 @@ const lead = () => (mode === 'time' ? bar1() : LEAD), top0 = () => (loop ? loop.
 function newJudge(from) { return createJudge(song.notes.filter((n) => cfg.hand.includes(n.hand) && !n.free && n.t >= (loop ? loop.a - 0.02 : from - 0.02) && (!loop || n.t < loop.b)), { lag: cfg.lag[cfg.input] ?? 0, lenient: cfg.lenient, ear: cfg.input === 'mic' }); }
 function loadSong(s) {
   song = s; sheet = null; chords = null; spot = null; chordShown = ''; slips = new Set(); if (!s.notes[0].f) addFingers(s); notesOf = null; tip = null; song.len = Math.max(...song.notes.map((n) => n.t + n.d)); loop = null; wrong = 0;
-  $('songTitle').textContent = song.title; $('songBy').textContent = song.by || '';
+  $('songTitle').textContent = song.title; $('songBy').textContent = song.by || ''; $('fix').hidden = !song.mine;
   buildSteps(); seek(-LEAD); showLoop();
 }
 function seek(t) {
@@ -549,7 +552,7 @@ function showHome() {
   document.body.className = 'home'; shelf(); layout();
 }
 const goHome = () => { if (history.state?.piano) history.back(); else showHome(); };
-addEventListener('popstate', () => { if (screen !== 'home') showHome(); });
+addEventListener('popstate', () => { if (screen !== 'home') { showHome(); $('editor').close(); } });
 $('goHome').onclick = goHome;
 function openSong(s, how = {}) {
   loadSong(s); setMode(how.mode || cfg.mode); if (how.speed) { cfg.speed = how.speed; showSpeed(); save(); } seek(-lead()); enter(); if (how.bar !== undefined) { audio(); practiseBar(how.bar); } else showIntro();
@@ -557,7 +560,7 @@ function openSong(s, how = {}) {
 
 function setMode(m) {
   mode = m; if (m !== 'free') { cfg.mode = m; save(); press('mode', m); }
-  all('.songonly').forEach((e) => (e.hidden = m === 'free')); $('back').hidden = $('skip').hidden = m !== 'practice';
+  all('.songonly').forEach((e) => (e.hidden = m === 'free')); $('back').hidden = $('skip').hidden = m !== 'practice'; $('fix').hidden = m === 'free' || !song?.mine;
   if (m === 'free') { $('songTitle').textContent = 'Free play'; $('songBy').textContent = ''; }
   $('heard').textContent = heardText = ''; rising = []; setPlaying(false);
 }
@@ -573,8 +576,8 @@ $('view').onclick = () => { cfg.view = cfg.view === 'staff' ? 'fall' : 'staff'; 
 
 // ---------- Song shelf ----------
 const LEVELS = ['', 'Easy', 'Medium', 'Harder'];
-function pack(s) { const r = (v) => Math.round(v * 1000) / 1000; return { id: s.id, title: s.title, by: s.by, from: s.from, key: s.key, spq: s.spq, bar: s.bar, bars: s.bars?.map(r), n: s.notes.map((n) => [n.midi, r(n.t), r(n.d), n.hand === 'L' ? 1 : 0, r(n.q ?? 0), r(n.l ?? 0), ...(n.m || n.fp ? [n.m || ''] : []), ...(n.fp ? [n.fp] : [])]) }; }
-const unpack = (s) => ({ ...s, n: undefined, mine: true, notes: s.n.map(([midi, t, d, h, q, l, m, fp]) => ({ midi, t, d, hand: h ? 'L' : 'R', ...(l ? { q, l } : {}), ...(m ? { m } : {}), ...(fp ? { fp } : {}) })) });
+function pack(s) { const r = (v) => Math.round(v * 1000) / 1000; return { id: s.id, title: s.title, by: s.by, from: s.from, key: s.key, spq: s.spq, bar: s.bar, bars: s.bars?.map(r), boxes: s.boxes, check: s.check?.length ? s.check : undefined, end: s.end, edited: s.edited, n: s.notes.map((n) => [n.midi, r(n.t), r(n.d), n.hand === 'L' ? 1 : 0, r(n.q ?? 0), r(n.l ?? 0), ...(n.m || n.fp || n.at ? [n.m || ''] : []), ...(n.fp || n.at ? [n.fp || 0] : []), ...(n.at ? [n.at] : [])]) }; }
+const unpack = (s) => ({ ...s, n: undefined, mine: true, notes: s.n.map(([midi, t, d, h, q, l, m, fp, at]) => ({ midi, t, d, hand: h ? 'L' : 'R', ...(l ? { q, l } : {}), ...(m ? { m } : {}), ...(fp ? { fp } : {}), ...(at ? { at } : {}) })) });
 try { mine = JSON.parse(localStorage.getItem('piano-songs') || '[]').map(unpack); } catch { mine = []; }
 function keep() { try { localStorage.setItem('piano-songs', JSON.stringify(mine.map(pack))); return true; } catch { return false; } }
 function sketch(c, s) { // tiny picture of the tune
@@ -587,7 +590,7 @@ function row(s) {
   sub.textContent = s.lesson ? s.by : [s.by || (s.from === 'sheet' ? 'From your sheet' : s.mine ? 'Your file' : ''), LEVELS[s.level || 0], time].filter(Boolean).join(', '); txt.append(t, sub); b.append(c, txt); sketch(c, s);
   const n = diary.stars(s.id); if (n) b.append(stars(n));
   b.onclick = () => openSong(s); el.append(b);
-  if (s.mine) { const x = document.createElement('button'); x.className = 'icon'; x.setAttribute('aria-label', `Delete ${s.title}`); x.innerHTML = '<svg><use href="#i-bin"/></svg>'; x.onclick = () => { if (confirm(`Delete "${s.title}" from this device?`)) { mine = mine.filter((v) => v !== s); delete cfg.best[s.id]; diary.forget(s.id); save(); keep(); shelf(); } }; el.append(x); }
+  if (s.mine) { const x = document.createElement('button'); x.className = 'icon'; x.setAttribute('aria-label', `Delete ${s.title}`); x.innerHTML = '<svg><use href="#i-bin"/></svg>'; x.onclick = () => { if (confirm(`Delete "${s.title}" from this device?`)) { mine = mine.filter((v) => v !== s); delete cfg.best[s.id]; diary.forget(s.id); dropSheet(s.id); save(); keep(); shelf(); } }; el.append(x); }
   return el;
 }
 function stars(n) { const d = document.createElement('span'); d.className = 'stars'; d.setAttribute('role', 'img'); d.setAttribute('aria-label', `${n} of 3 stars`); for (let i = 0; i < 3; i++) { const s = document.createElement('i'); s.textContent = '★'; if (i >= n) s.className = 'no'; d.append(s); } return d; }
@@ -644,6 +647,7 @@ function openNotes() {
     if (f.lesson && LESSONS.some((l) => l.id === f.lesson)) { const b = el('button', 'Exercise'); b.onclick = () => { $('about').close(); openSong(LESSONS.find((l) => l.id === f.lesson)); }; acts.append(b); }
     if (acts.children.length) d.append(acts); return d;
   }));
+  $('ownActs').hidden = !song.mine; if (song.mine) { outFile = null; $('aboutSend').disabled = true; const turn = ++outTurn; backupFile([song]).then((r) => { if (turn === outTurn) { outFile = r.file; $('aboutSend').disabled = false; } }); }
   $('about').showModal(); $('about').querySelector('.body').scrollTop = 0;
 }
 $('notes').onclick = openNotes; $('hint').onclick = openNotes;
@@ -691,7 +695,7 @@ $('morePages').onclick = () => $('moreFiles').click(); $('otherFile').onclick = 
 for (const id of ['moreFiles', 'shot']) $(id).onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; const n = tray.length; addPages(f); if (n) $('tray').lastElementChild?.scrollIntoView({ block: 'nearest' }); };
 $('readPages').onclick = () => { const p = [...tray]; $('pages').close(); addFiles(p.map((x) => x.file), p); };
 async function addFiles(files, pages) {
-  if (!files.length || reading) return;
+  if (!files.length || reading) return; if (files.length === 1 && !isPage(files[0]) && looksRight(await files[0].slice(0, 60).text().catch(() => ''))) { $('pages').close(); showBackup(); return takeBackup(files[0]); }
   if (!pages && files.every(isPage) && (files.length > 1 || isPhoto(files[0]) || ($('pages').open && tray.length))) { if (!$('pages').open) emptyTray(); return addPages(files); }
   $('pages').close();
   if (!song) loadSong(SONGS[0]);
@@ -701,10 +705,10 @@ async function addFiles(files, pages) {
   try {
     const s = await (pages ? (go, stop) => openPages(pages, go, stop) : (go, stop) => openFiles(files, go, stop))((text, part) => { if (stop.signal.aborted) return; $('cardText').textContent = text; $('work').firstElementChild.style.width = `${Math.round(part * 100)}%`; }, stop.signal);
     if (stop.signal.aborted) return;
-    s.id = `m${Date.now().toString(36)}`; s.mine = true; emptyTray(); const { empty = [], read = 1 } = s; mine.unshift(s); const kept = keep(); loadSong(s); setMode('practice'); enter();
-    const bars = s.measures || s.bars?.length, odd = s.odd ? ` ${s.odd} ${s.odd === 1 ? 'bar does' : 'bars do'} not add up, so check ${s.odd === 1 ? 'it' : 'them'} first.` : '';
-    card(pic ? 'Your sheet is ready' : 'Your song is ready', `${s.notes.length} notes${bars ? ` in ${bars} bars` : ''}${read > 1 ? ` from ${read} pages` : ''}.${empty.length ? ` No music was found on page ${empty.join(', ')}, so check that photo.` : ''}${odd}${pic ? ' Reading a picture is not perfect. Listen once and compare it with your sheet.' : ''}${kept ? '' : ' There is no space left on this device, so the song will be gone when you close the app.'}`, pic ? 'Listen first' : 'Start',
-      () => { nameIt(s); if (pic) setMode('demo'); begin(); }, { alt: pic ? 'Practice' : '', onalt: () => { nameIt(s); showIntro(); }, name: s.title });
+    s.id = `m${Date.now().toString(36)}`; s.mine = true; emptyTray(); const { empty = [], read = 1, pics } = s; delete s.pics; mine.unshift(s); const kept = keep(); holdOn(); if (kept && pics?.some(Boolean)) putSheet(s.id, pics); loadSong(s); setMode('practice'); enter();
+    const bars = s.measures || s.bars?.length, doubt = s.check?.length || 0, odd = doubt ? ` ${doubt} ${doubt === 1 ? 'bar' : 'bars'} may be wrong, so check ${doubt === 1 ? 'it' : 'them'} first.` : '';
+    card(pic ? 'Your sheet is ready' : 'Your song is ready', `${s.notes.length} notes${bars ? ` in ${bars} bars` : ''}${read > 1 ? ` from ${read} pages` : ''}.${empty.length ? ` No music was found on page ${empty.join(', ')}, so check that photo.` : ''}${odd}${pic ? ' Reading a picture is not perfect. Listen once, and tap the pencil to fix a wrong note.' : ''}${kept ? '' : ' There is no space left on this device, so the song will be gone when you close the app.'}`, doubt ? 'Check the notes' : pic ? 'Listen first' : 'Start',
+      () => { nameIt(s); if (doubt) return fixNotes(s.check[0]); if (pic) setMode('demo'); begin(); }, { alt: pic ? 'Practice' : '', onalt: () => { nameIt(s); showIntro(); }, name: s.title });
   } catch (e) {
     if (stop.signal.aborted) return;
     card('This file did not work', e.message || 'The file could not be read.', pages ? 'Back to the pages' : 'Choose another', () => { goHome(); setTimeout(showTray, 60); }, { alt: 'Back to songs', onalt: goHome });
@@ -714,6 +718,48 @@ function nameIt(s) { const v = $('name').value.trim(); if (v && v !== s.title) {
 $('file').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; addFiles(f); };
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => { e.preventDefault(); addFiles([...e.dataTransfer.files]); });
+
+// ---------- Fixing notes ----------
+let saving = 0; const keepSoon = () => { clearTimeout(saving); saving = setTimeout(() => { saving = 0; if (!keep()) alert('There is no space left on this device, so the last changes are not saved.'); }, 300); };
+addEventListener('pagehide', () => { if (saving) { clearTimeout(saving); saving = 0; keep(); } });
+const editor = createEditor({ play: (m, s) => { muteMicUntil = performance.now() + 1300; tone(m, s, 0.2); }, quiet: () => { if (ac) hush(); }, name: (m) => nameOf(m), names: () => cfg.names !== 'off', paper: () => cfg.paper, pages: getSheet, changed: keepSoon,
+  closed: (s, bar, changed) => { if (changed) { loop = null; loadSong(s); } if (screen === 'home') return changed && shelf(); layout(); seek(bar ? score().bars[bar] : -lead()); showIntro(); } });
+function fixNotes(bar) { if (!song?.mine) return; setPlaying(false); hideCard(); editor.open(song, bar ?? (songT < 0 ? 0 : barAt(mode === 'practice' && steps[stepIdx] ? steps[stepIdx].t : songT))); }
+$('fix').onclick = () => fixNotes(); $('aboutFix').onclick = () => { $('about').close(); fixNotes(); };
+
+// ---------- Keeping songs safe and sending them ----------
+let outFile = null, inFile = null, outTurn = 0;
+const canSend = (f) => { try { return !!navigator.canShare?.({ files: [f] }); } catch { return false; } }, plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+async function backupFile(list, all) { // made before the button is tapped: phones only allow sending right after a tap
+  const songs = await Promise.all(list.map(async (s) => ({ ...pack(s), pages: (await getSheet(s.id)) || undefined }))), json = writeBackup({ songs, ...(all && { diary: diary.log, settings: settingsOut(cfg) }) });
+  return { file: new File([json], fileName(all ? null : list), { type: 'text/plain' }), pages: songs.reduce((n, s) => n + (s.pages?.filter(Boolean).length || 0), 0) };
+}
+function download(file) { const a = make('a'), url = URL.createObjectURL(file); a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
+async function send(file) { if (!canSend(file)) return download(file); try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') download(file); } }
+const backSay = (text) => { $('backSay').hidden = !text; $('backSay').textContent = text; };
+async function showBackup(text = '') {
+  all('dialog[open]').forEach((d) => d.close()); backSay(text); $('backAsk').hidden = true; $('backMain').hidden = false; outFile = null; $('backSend').disabled = $('backSave').disabled = true; $('backWhat').textContent = 'Getting your songs ready'; $('backup').showModal();
+  const turn = ++outTurn, { file, pages } = await backupFile(mine, true); if (turn !== outTurn) return; outFile = file; const share = canSend(file);
+  $('backWhat').textContent = `${mine.length ? `${plural(mine.length, 'song')}${pages ? `, ${plural(pages, 'sheet page')}` : ''}` : 'No songs of your own yet'}, your stars and your practice diary. The file is ${file.size > 1e6 ? `${(file.size / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1000))} KB`}.`;
+  $('backSend').hidden = !share; $('backSave').hidden = share && !!navigator.standalone; $('backSave').classList.toggle('primary', !share); $('backSend').disabled = $('backSave').disabled = false;
+}
+$('toBackup').onclick = () => showBackup(); $('backSend').onclick = () => outFile && send(outFile); $('backSave').onclick = () => { if (outFile) { download(outFile); backSay('Saved with your downloads.'); } };
+$('backOpen').onclick = () => $('backFile').click(); $('backFile').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) takeBackup(f); };
+async function takeBackup(file) {
+  try { inFile = readBackup(await file.text()); } catch (e) { return backSay(e.message); }
+  if (!inFile.diary && !inFile.settings) return bringBack(false);
+  $('askText').textContent = `This backup${inFile.date ? ` from ${inFile.date.toLocaleDateString('en', { day: 'numeric', month: 'long', year: 'numeric' })}` : ''} has ${plural(inFile.songs.length, 'song')}, a practice diary and settings. If it is yours, take everything. If someone sent it to you, take only the songs.`; backSay(''); $('backAsk').hidden = false; $('backMain').hidden = true;
+}
+$('askSongs').onclick = () => bringBack(false); $('askAll').onclick = () => bringBack(true);
+async function bringBack(all) {
+  const d = inFile; inFile = null; if (!d) return; const own = new Set([...SONGS, ...LESSONS].map((s) => s.id)), { fresh, newer, same } = compare(mine, d.songs.filter((s) => !own.has(s.id))), was = mine, add = (s) => { const { pages, ...o } = s; return unpack(o); }; mine = [...fresh.map(add), ...mine.map((m) => { const s = newer.find((x) => x.id === m.id); return s ? add(s) : m; })];
+  if (!keep()) { mine = was; keep(); $('backAsk').hidden = true; $('backMain').hidden = false; return backSay('There is not enough space on this device for these songs. Nothing was changed.'); }
+  let lost = 0; for (const s of [...fresh, ...newer]) if (s.pages && !(await putSheet(s.id, s.pages))) lost++; holdOn();
+  const words = [fresh.length && `${plural(fresh.length, 'song')} added.`, newer.length && `${plural(newer.length, 'song')} updated.`, same.length && `${plural(same.length, 'song was', 'songs were')} already here.`, d.lost && `${plural(d.lost, 'song')} could not be read.`, lost && 'There was no space for some sheet pictures.', all && 'Your diary and settings are back.'].filter(Boolean).join(' ') || 'Nothing new in this file.';
+  if (all) { if (d.diary) { Object.assign(diary.log, mergeDiary(diary.log, d.diary)); diary.save(); } if (d.settings) { settingsIn(cfg, d.settings); save(); } sessionStorage.setItem('piano-said', words); return location.reload(); }
+  if (song?.mine) loadSong(find(song.id) || SONGS[0]); shelf(); showBackup(words);
+}
+$('aboutSend').onclick = () => outFile && send(outFile);
 
 // ---------- Controls ----------
 $('mode').onclick = (e) => { const v = e.target.dataset.v; if (!v) return; setMode(v); seek(songT < song.len && songT > 0.01 ? songT : -lead()); showIntro(); };
@@ -852,6 +898,8 @@ new ResizeObserver(layout).observe(cv); new ResizeObserver(layout).observe($('to
 // phones report the new size and the notch a little after they are turned
 for (const [who, what] of [[window, 'resize'], [window, 'orientationchange'], [window.screen.orientation, 'change'], [window.visualViewport, 'resize']]) who?.addEventListener(what, () => { layout(); for (const ms of [120, 400, 900]) setTimeout(layout, ms); });
 requestAnimationFrame(frame);
+if (mine.length) sheetIds().then((ids) => ids.filter((id) => !mine.some((s) => s.id === id)).forEach(dropSheet)); // pictures of songs that are gone
+{ const said = sessionStorage.getItem('piano-said'); if (said) { sessionStorage.removeItem('piano-said'); showBackup(said); } }
 
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 if (window.top === window) {
@@ -869,5 +917,5 @@ if (window.top === window) {
 }
 
 // For the tests
-window.__piano = () => ({ screen, chord: $('chord').hidden ? null : [$('chordTop').textContent, $('chordName').textContent, $('chordNotes').textContent], tray: tray.map((p) => p.file.name), box: cfg.view === 'staff' && inkBox && isFinite(inkBox[0]) ? { ink: inkBox.map((y) => y + staffTop), top: staffTop, line: lineY, cut: low.matches && !document.body.classList.contains('quiet') && staffTop < headH - 1 } : null, songNow: songT + ((performance.now() - last) / 1000) * (cfg.speed / 100), judge: judge && { lag: judge.lag, states: judge.list.map((x) => x.state), devs: judge.devs.map(Math.round), result: { ...judge.result(), bad: judge.result().bad.size } }, count: countText(), diary: diary.log, fingers: song.notes.map((n) => n.f), stepIdx, steps: steps.length, songT, playing, wrong, ended, listening: !!stream, inputError, mode, view: cfg.view, active: micActive, loop, wrongLog, theme: [theme.bg.id, theme.skin.id], gl: gfx.ok, shaderErrors: gfx.errors, title: song.title, notes: song.notes.length, waiting: [...(steps[stepIdx]?.notes || [])], keys: [...keys].map(([m, k]) => [m, k.x + k.w / 2, lineY + (k.black ? keyH * 0.3 : keyH * 0.8)]),
+window.__piano = () => ({ screen, editor: editor.state(), out: outFile && [outFile.name, outFile.size], chord: $('chord').hidden ? null : [$('chordTop').textContent, $('chordName').textContent, $('chordNotes').textContent], tray: tray.map((p) => p.file.name), box: cfg.view === 'staff' && inkBox && isFinite(inkBox[0]) ? { ink: inkBox.map((y) => y + staffTop), top: staffTop, line: lineY, cut: low.matches && !document.body.classList.contains('quiet') && staffTop < headH - 1 } : null, songNow: songT + ((performance.now() - last) / 1000) * (cfg.speed / 100), judge: judge && { lag: judge.lag, states: judge.list.map((x) => x.state), devs: judge.devs.map(Math.round), result: { ...judge.result(), bad: judge.result().bad.size } }, count: countText(), diary: diary.log, fingers: song.notes.map((n) => n.f), stepIdx, steps: steps.length, songT, playing, wrong, ended, listening: !!stream, inputError, mode, view: cfg.view, active: micActive, loop, wrongLog, theme: [theme.bg.id, theme.skin.id], gl: gfx.ok, shaderErrors: gfx.errors, title: song.title, notes: song.notes.length, waiting: [...(steps[stepIdx]?.notes || [])], keys: [...keys].map(([m, k]) => [m, k.x + k.w / 2, lineY + (k.black ? keyH * 0.3 : keyH * 0.8)]),
   gaps: (() => { const s = [...gaps].sort((a, b) => a - b); return { mid: s[s.length >> 1], p95: s[Math.floor(s.length * 0.95)], max: s.at(-1) }; })() });

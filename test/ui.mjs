@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { open, wait } from './chrome.mjs';
 const [port, dir] = process.argv.slice(2), p = await open(+port, dir), { ev } = p;
+if (process.env.STILL) await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }); // STILL=1: a still background, for a busy computer (the timing steps need a smooth picture)
 const click = (s) => ev(`(()=>{const e=document.querySelector(${JSON.stringify(s)});if(!e)throw Error('no '+${JSON.stringify(s)});e.click()})()`), st = () => ev('__piano()'), text = (id) => ev(`document.getElementById('${id}').textContent`);
 const tap = async (m) => { const k = (await st()).keys.find((x) => x[0] === m); for (const type of ['mousePressed', 'mouseReleased']) { await p.send('Input.dispatchMouseEvent', { type, x: k[1], y: k[2], button: 'left', buttons: 1, clickCount: 1 }); await wait(30); } };
 const ok = (s) => console.log('ok', s), song = (n) => ev(`[...document.querySelectorAll('.song .open')].find(b=>b.textContent.includes(${JSON.stringify(n)})).click()`);
